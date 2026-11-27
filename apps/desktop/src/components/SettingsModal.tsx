@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Check, Copy, Fingerprint, Globe, Shield, Trash2, X } from './Icon';
+import { RecoverySheetPreview } from './RecoverySheetPreview';
 import type {
   AppSettings,
   BrowserIntegrationInfo,
@@ -835,6 +836,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
               )}
+
+              <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: '14px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 600, marginBottom: '6px' }}>
+                  Printable Offline QR Recovery Kit
+                </div>
+                <RecoverySheetPreview threshold={threshold} total={totalShards} />
+              </div>
             </div>
           )}
 
@@ -1190,6 +1198,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   Zero private keys are ever stored on disk.
                 </p>
               </div>
+
+              <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-list)', cursor: 'pointer' }}>
+                <div>
+                  <div style={{ fontSize: '12px', fontWeight: 500 }}>Auto-start SSH Agent on unlock</div>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                    Automatically loads enabled Ed25519 keys when unlocking and wipes them on lock or Win+L.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.auto_start_ssh_agent ?? false}
+                  onChange={async (e) => {
+                    await onSaveSettings({
+                      ...settings,
+                      auto_start_ssh_agent: e.target.checked,
+                    });
+                  }}
+                />
+              </label>
 
               {sshStatus && (
                 <div style={{ padding: '12px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-list)', border: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: '10px' }}>

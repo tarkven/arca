@@ -844,28 +844,16 @@ pub fn handle_run(
     let (_container_bytes, _unlocked, doc) =
         unlock_vault_session(vault_path, password_stdin, keyfile)?;
 
-    // Find DevSecret matching project and optional env
-    let dev_item = doc
-        .active_items()
-        .find(|i| match &i.data {
-            ItemData::DevSecret(d) => {
-                d.project.eq_ignore_ascii_case(project)
-                    && env_tag.map_or(true, |e| d.environment.eq_ignore_ascii_case(e))
-            }
-            _ => false,
+    let envs: Vec<&str> = env_tag
+        .map(|s| {
+            s.split(',')
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .collect()
         })
-        .ok_or_else(|| {
-            anyhow!(
-                "No DevSecret found matching project '{}' (env: {:?})",
-                project,
-                env_tag
-            )
-        })?;
+        .unwrap_or_default();
 
-    let dev_data = match &dev_item.data {
-        ItemData::DevSecret(d) => d,
-        _ => unreachable!(),
-    };
+    let merged = vault_core::merge_dev_secrets(&doc, project, &envs).map_err(|e| anyhow!("{e}"))?;
 
     let mut cmd = Command::new(&command[0]);
     if command.len() > 1 {
@@ -873,14 +861,14 @@ pub fn handle_run(
     }
 
     // Inject decrypted secrets directly into child process environment
-    for (k, v) in &dev_data.parsed_vars {
+    for (k, v) in &merged {
         cmd.env(k, v.expose_secret());
     }
 
     eprintln!(
         "{} Injected {} environment secrets into child process",
         "✓".green(),
-        dev_data.parsed_vars.len()
+        merged.len()
     );
 
     let mut child = cmd
@@ -889,6 +877,141 @@ pub fn handle_run(
 
     let status = child.wait()?;
     process::exit(status.code().unwrap_or(1));
+}
+
+pub fn handle_env_check(
+    vault_path: &Path,
+    project: &str,
+    env_tag: Option<&str>,
+    example_path: &Path,
+    password_stdin: bool,
+    keyfile: Option<&PathBuf>,
+) -> Result<()> {
+    let example_content = fs::read_to_string(example_path)
+        .with_context(|| format!("Failed to read example file {}", example_path.display()))?;
+    let required_keys = vault_core::parse_env_example_keys(&example_content);
+
+    let (_container_bytes, _unlocked, doc) =
+        unlock_vault_session(vault_path, password_stdin, keyfile)?;
+
+    let envs: Vec<&str> = env_tag
+        .map(|s| {
+            s.split(',')
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let merged = vault_core::merge_dev_secrets(&doc, project, &envs).map_err(|e| anyhow!("{e}"))?;
+    let report = vault_core::check_env_against_example(&merged, &required_keys);
+
+    println!("{} Environment Check: {}", "ARCA".bold(), project);
+    println!(
+        "  Present ({}): {}",
+        report.present.len(),
+        report.present.join(", ")
+    );
+    if !report.extra.is_empty() {
+        println!(
+            "  Extra ({}):   {}",
+            report.extra.len(),
+            report.extra.join(", ")
+        );
+    }
+    if !report.missing.is_empty() {
+        println!(
+            "  {} Missing ({}): {}",
+            "✗".red().bold(),
+            report.missing.len(),
+            report.missing.join(", ")
+        );
+        process::exit(1);
+    }
+
+    println!("{} All required variables are present.", "✓".green().bold());
+    Ok(())
+}
+
+pub fn handle_recovery_sheet(
+    vault_path: &Path,
+    threshold: u8,
+    shares: u8,
+    out_path: &Path,
+    password_stdin: bool,
+    keyfile: Option<&PathBuf>,
+) -> Result<()> {
+    let (_container_bytes, unlocked, _doc) =
+        unlock_vault_session(vault_path, password_stdin, keyfile)?;
+    let shards = split_secret(&unlocked.slot_data.vek, threshold, shares)?;
+    let vault_name = vault_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("vault.vlt");
+    let date_str = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let html =
+        vault_core::render_recovery_sheet_html(vault_name, threshold, shares, &date_str, &shards)?;
+
+    fs::write(out_path, html.as_bytes())
+        .with_context(|| format!("Failed to write recovery sheet to {}", out_path.display()))?;
+
+    println!(
+        "{} Recovery sheet written to {}",
+        "✓".green().bold(),
+        out_path.display()
+    );
+    println!(
+        "{}",
+        "WARNING: Print this file on a trusted local printer and securely delete it from disk immediately afterward."
+            .yellow()
+            .bold()
+    );
+    Ok(())
+}
+
+pub fn handle_audit(
+    vault_path: &Path,
+    json_output: bool,
+    password_stdin: bool,
+    keyfile: Option<&PathBuf>,
+) -> Result<()> {
+    let (_container_bytes, _unlocked, doc) =
+        unlock_vault_session(vault_path, password_stdin, keyfile)?;
+    let now = chrono::Utc::now().timestamp();
+    let report = vault_core::audit_document(&doc, now);
+
+    if json_output {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+
+    println!("{}", "ARCA Offline Security Health Audit".bold());
+    println!(
+        "Audited {} active items — High: {}, Medium: {}, Low: {}\n",
+        report.summary.total_items_audited,
+        report.summary.high_count,
+        report.summary.medium_count,
+        report.summary.low_count
+    );
+
+    if report.findings.is_empty() {
+        println!("{} No security issues detected.", "✓".green().bold());
+        return Ok(());
+    }
+
+    let mut table = Table::new();
+    table.load_preset(UTF8_FULL);
+    table.set_header(vec!["Severity", "Item", "Category", "Finding"]);
+    for f in &report.findings {
+        table.add_row(vec![
+            format!("{:?}", f.severity),
+            f.item_title.clone(),
+            format!("{:?}", f.category),
+            f.reason.clone(),
+        ]);
+    }
+    println!("{table}");
+    Ok(())
 }
 
 pub fn handle_export_backup(vault_path: &Path, destination: PathBuf) -> Result<()> {

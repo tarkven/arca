@@ -26,6 +26,7 @@ interface LeftRailProps {
   onLockNow: () => void;
   theme: 'system' | 'light' | 'dark';
   onToggleTheme: () => void;
+  auditIssueCount?: number;
 }
 
 export const LeftRail: React.FC<LeftRailProps> = ({
@@ -38,6 +39,7 @@ export const LeftRail: React.FC<LeftRailProps> = ({
   onLockNow,
   theme,
   onToggleTheme,
+  auditIssueCount = 0,
 }) => {
   const categories = [
     { id: 'all', label: 'All Items', icon: Shield },
@@ -163,6 +165,53 @@ export const LeftRail: React.FC<LeftRailProps> = ({
               </button>
             );
           })}
+
+          <div
+            style={{
+              fontSize: '11px',
+              color: 'var(--text-muted)',
+              textTransform: 'uppercase',
+              letterSpacing: '0.04em',
+              padding: '10px 8px 2px 8px',
+            }}
+          >
+            Health
+          </div>
+          <button
+            type="button"
+            onClick={() => onSelectFilter('audit')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '7px 8px',
+              borderRadius: 'var(--radius-sm)',
+              background: activeFilter === 'audit' ? 'var(--bg-active)' : 'transparent',
+              color: activeFilter === 'audit' ? 'var(--text-primary)' : 'var(--text-secondary)',
+              fontWeight: activeFilter === 'audit' ? 500 : 400,
+              fontSize: '12px',
+              textAlign: 'left',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Shield size={14} strokeWidth={1.5} />
+              <span>Security Audit</span>
+            </div>
+            {auditIssueCount > 0 && (
+              <span
+                className="font-mono"
+                style={{
+                  fontSize: '10px',
+                  padding: '1px 6px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: '1px solid var(--border-strong)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                {auditIssueCount}
+              </span>
+            )}
+          </button>
         </div>
       </div>
 

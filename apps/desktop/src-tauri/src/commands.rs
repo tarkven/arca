@@ -62,6 +62,14 @@ pub struct ItemDetail {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasskeyDetail {
+    pub credential_id_hex: String,
+    pub rp_id: String,
+    pub user_handle_hex: String,
+    pub sign_count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LoginDetail {
     pub uris: Vec<String>,
     pub username: String,
@@ -69,6 +77,7 @@ pub struct LoginDetail {
     pub has_totp: bool,
     pub totp_uri: Option<String>,
     pub recovery_codes: Vec<String>,
+    pub passkeys: Vec<PasskeyDetail>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -163,6 +172,8 @@ pub struct AppSettings {
     pub minimize_to_tray: bool,
     #[serde(default = "default_quick_search_shortcut")]
     pub quick_search_shortcut: String,
+    #[serde(default)]
+    pub auto_start_ssh_agent: bool,
 }
 
 impl Default for AppSettings {
@@ -176,6 +187,7 @@ impl Default for AppSettings {
             screen_capture_protection: true,
             minimize_to_tray: true,
             quick_search_shortcut: default_quick_search_shortcut(),
+            auto_start_ssh_agent: false,
         }
     }
 }
@@ -324,6 +336,11 @@ pub fn unlock_vault(
         *guard = Some(session);
     }
 
+    let settings = load_settings_from_disk(&state.settings_path);
+    if settings.auto_start_ssh_agent {
+        let _ = start_ssh_agent_internal(state.inner());
+    }
+
     Ok(VaultInfo {
         vault_name,
         vault_path,
@@ -435,6 +452,11 @@ pub fn create_vault(
     {
         let mut guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
         *guard = Some(session);
+    }
+
+    let settings = load_settings_from_disk(&state.settings_path);
+    if settings.auto_start_ssh_agent {
+        let _ = start_ssh_agent_internal(state.inner());
     }
 
     Ok(VaultInfo {
@@ -575,6 +597,20 @@ pub fn get_item_detail(id: String, state: State<'_, AppState>) -> Result<ItemDet
                     .recovery_codes
                     .iter()
                     .map(|c| c.expose_secret().to_string())
+                    .collect(),
+                passkeys: l
+                    .passkeys
+                    .iter()
+                    .map(|p| PasskeyDetail {
+                        credential_id_hex: p
+                            .credential_id
+                            .iter()
+                            .map(|b| format!("{b:02x}"))
+                            .collect(),
+                        rp_id: p.rp_id.clone(),
+                        user_handle_hex: p.user_handle.iter().map(|b| format!("{b:02x}")).collect(),
+                        sign_count: p.sign_count,
+                    })
                     .collect(),
             });
             "login"
@@ -1478,9 +1514,14 @@ pub fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
 }
 
 #[tauri::command]
-pub fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<(), String> {
+pub fn save_settings(
+    settings: AppSettings,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     let json = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
     let _ = fs::write(&state.settings_path, json);
+    let _ = app.emit("arca://theme-changed", settings.theme);
     Ok(())
 }
 
@@ -1620,10 +1661,14 @@ pub fn get_paired_clients(
 }
 
 #[tauri::command]
-pub fn revoke_paired_client(client_id: String, state: State<'_, AppState>) -> Result<(), String> {
+pub fn revoke_paired_client(
+    client_id: String,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     let mut settings = get_settings(state.clone())?;
     settings.paired_clients.retain(|c| c.client_id != client_id);
-    save_settings(settings, state)?;
+    save_settings(settings, app, state)?;
     Ok(())
 }
 
@@ -1733,6 +1778,10 @@ pub fn get_ssh_agent_status(state: State<'_, AppState>) -> Result<SshAgentStatus
 
 #[tauri::command]
 pub fn start_ssh_agent(state: State<'_, AppState>) -> Result<SshAgentStatus, String> {
+    start_ssh_agent_internal(state.inner())
+}
+
+pub fn start_ssh_agent_internal(state: &AppState) -> Result<SshAgentStatus, String> {
     let guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
     let session = match guard.as_ref() {
         Some(s) if !s.is_expired() => s,
@@ -1760,7 +1809,7 @@ pub fn start_ssh_agent(state: State<'_, AppState>) -> Result<SshAgentStatus, Str
     agent_guard.key_count = key_count;
 
     let pipe_path = pipe_or_socket.clone();
-    let shared_state = state.inner().clone();
+    let shared_state = state.clone();
 
     std::thread::spawn(move || {
         #[cfg(windows)]
@@ -2048,4 +2097,131 @@ pub fn pull_p2p_sync(
         sas_code: format!("{:06}", sas_code),
         report,
     })
+}
+
+#[tauri::command]
+pub fn audit_vault(state: State<'_, AppState>) -> Result<vault_core::AuditReport, String> {
+    let mut guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
+    let session = match guard.as_mut() {
+        Some(s) if !s.is_expired() => {
+            s.touch();
+            s
+        }
+        _ => {
+            *guard = None;
+            return Err("Vault is locked".to_string());
+        }
+    };
+    let now = chrono::Utc::now().timestamp();
+    Ok(vault_core::audit_document(&session.document, now))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecoveryShardRender {
+    pub index: usize,
+    pub total: u8,
+    pub shard_string: String,
+    pub svg_qr: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecoverySheetData {
+    pub vault_name: String,
+    pub threshold: u8,
+    pub total: u8,
+    pub created_date: String,
+    pub shards: Vec<RecoveryShardRender>,
+}
+
+#[tauri::command]
+pub fn generate_recovery_sheet_data(
+    threshold: u8,
+    total: u8,
+    state: State<'_, AppState>,
+) -> Result<RecoverySheetData, String> {
+    let mut guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
+    let session = match guard.as_mut() {
+        Some(s) if !s.is_expired() => {
+            s.touch();
+            s
+        }
+        _ => {
+            *guard = None;
+            return Err("Vault is locked".to_string());
+        }
+    };
+
+    let shard_strings =
+        vault_core::shamir::split_secret(&session.unlocked.slot_data.vek, threshold, total)
+            .map_err(|e| format!("Failed to generate Shamir shards: {e}"))?;
+
+    let mut shards = Vec::with_capacity(shard_strings.len());
+    for (idx, s) in shard_strings.into_iter().enumerate() {
+        let svg_qr = vault_core::render_shard_svg(&s)
+            .map_err(|e| format!("Failed to generate QR code: {e}"))?;
+        shards.push(RecoveryShardRender {
+            index: idx + 1,
+            total,
+            shard_string: s,
+            svg_qr,
+        });
+    }
+
+    let vault_name = session
+        .vault_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("vault.vlt")
+        .to_string();
+    let created_date = chrono::Utc::now().format("%Y-%m-%d").to_string();
+
+    Ok(RecoverySheetData {
+        vault_name,
+        threshold,
+        total,
+        created_date,
+        shards,
+    })
+}
+
+#[tauri::command]
+pub fn export_recovery_sheet_html(
+    path: String,
+    threshold: u8,
+    total: u8,
+    shards: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
+    let session = match guard.as_mut() {
+        Some(s) if !s.is_expired() => {
+            s.touch();
+            s
+        }
+        _ => {
+            *guard = None;
+            return Err("Vault is locked".to_string());
+        }
+    };
+
+    let vault_name = session
+        .vault_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("vault.vlt")
+        .to_string();
+    let created_date = chrono::Utc::now().format("%Y-%m-%d").to_string();
+
+    let html = vault_core::render_recovery_sheet_html(
+        &vault_name,
+        threshold,
+        total,
+        &created_date,
+        &shards,
+    )
+    .map_err(|e| format!("Failed to render recovery sheet: {e}"))?;
+
+    fs::write(&path, html.as_bytes())
+        .map_err(|e| format!("Failed to write recovery sheet HTML: {e}"))?;
+    Ok(())
 }

@@ -3,6 +3,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { ipc } from '../lib/ipc';
 import { X } from './Icon';
 import type { ItemDetail, ItemType, UpsertItemRequest } from '../types';
+import { humanizeError } from '../lib/errors';
 
 interface ItemEditorModalProps {
   isOpen: boolean;
@@ -212,7 +213,7 @@ export const ItemEditorModal: React.FC<ItemEditorModalProps> = ({
       });
       onClose();
     } catch (err: unknown) {
-      setError(String(err));
+      setError(humanizeError(err));
     } finally {
       setLoading(false);
     }

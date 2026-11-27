@@ -175,6 +175,9 @@ pub fn run() {
             hide_quick_search,
             focus_main_window,
             update_quick_search_shortcut,
+            audit_vault,
+            generate_recovery_sheet_data,
+            export_recovery_sheet_html,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ARCA desktop application");

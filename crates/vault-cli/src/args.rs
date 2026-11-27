@@ -146,12 +146,23 @@ pub enum Commands {
         /// Project name matching a DevSecret item.
         #[arg(long)]
         project: String,
-        /// Optional environment tag (e.g. "production", "staging", "local").
+        /// Optional comma-separated environment tags merged left-to-right (e.g. "base,prod").
         #[arg(long)]
         env: Option<String>,
         /// Command and arguments to execute with injected environment variables.
         #[arg(last = true, required = true)]
         command: Vec<String>,
+    },
+
+    /// Developer environment variable utilities (.env.example drift check).
+    #[command(subcommand)]
+    Env(EnvCommands),
+
+    /// Run an offline security health audit on active vault items.
+    Audit {
+        /// Output audit report as JSON.
+        #[arg(long)]
+        json: bool,
     },
 
     /// Export a verified backup copy of the current vault file.
@@ -359,6 +370,34 @@ pub enum RecoveryCommands {
         /// Slot index to recover (defaults to 0 for primary vault).
         #[arg(short, long, default_value_t = 0)]
         slot: u16,
+    },
+    /// Generate a self-contained monochrome printable HTML/SVG recovery kit.
+    Sheet {
+        /// Minimum number of shares required to reconstruct (M).
+        #[arg(short, long, default_value_t = 3)]
+        threshold: u8,
+        /// Total number of shares to generate (N).
+        #[arg(short, long, default_value_t = 5)]
+        shares: u8,
+        /// Output HTML file path.
+        #[arg(short, long)]
+        out: PathBuf,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum EnvCommands {
+    /// Compare .env.example required keys against stored DevSecret items (exits 1 if missing).
+    Check {
+        /// Project name matching DevSecret items.
+        #[arg(long)]
+        project: String,
+        /// Optional comma-separated environment tags merged left-to-right (e.g. "base,prod").
+        #[arg(long)]
+        env: Option<String>,
+        /// Path to .env.example file.
+        #[arg(long)]
+        example: PathBuf,
     },
 }
 

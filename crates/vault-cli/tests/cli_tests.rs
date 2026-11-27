@@ -396,3 +396,128 @@ fn test_cli_doctor_and_completions() {
     let comp_stdout = String::from_utf8_lossy(&comp_out.stdout);
     assert!(comp_stdout.contains("arca"));
 }
+
+#[test]
+fn test_cli_env_check_and_layered_run() {
+    let dir = tempdir().unwrap();
+    let vault_path = dir.path().join("env_vault.vlt");
+    let password = "EnvTestPassphrase-2026\n";
+
+    let mut child = arca()
+        .arg("--vault")
+        .arg(&vault_path)
+        .arg("--password-stdin")
+        .arg("init")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(password.as_bytes())
+        .unwrap();
+    assert!(child.wait_with_output().unwrap().status.success());
+
+    let base_env = dir.path().join("base.env");
+    fs::write(&base_env, "DB_HOST=localhost\nSHARED_KEY=base_secret_val\n").unwrap();
+
+    let prod_env = dir.path().join("prod.env");
+    fs::write(
+        &prod_env,
+        "DB_HOST=prod.internal\nPROD_TOKEN=top_secret_token\n",
+    )
+    .unwrap();
+
+    for (title, env_name, path) in [
+        ("API Base", "base", &base_env),
+        ("API Prod", "prod", &prod_env),
+    ] {
+        let mut child = arca()
+            .arg("--vault")
+            .arg(&vault_path)
+            .arg("--password-stdin")
+            .arg("add")
+            .arg("dev")
+            .arg("--title")
+            .arg(title)
+            .arg("--project")
+            .arg("api")
+            .arg("--env")
+            .arg(env_name)
+            .arg("--env-file")
+            .arg(path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(password.as_bytes())
+            .unwrap();
+        assert!(child.wait_with_output().unwrap().status.success());
+    }
+
+    // 1. Complete .env.example -> exit 0, zero secret values printed
+    let example_ok = dir.path().join(".env.example.ok");
+    fs::write(&example_ok, "# required\nDB_HOST=\nPROD_TOKEN=\n").unwrap();
+    let mut child = arca()
+        .arg("--vault")
+        .arg(&vault_path)
+        .arg("--password-stdin")
+        .arg("env")
+        .arg("check")
+        .arg("--project")
+        .arg("api")
+        .arg("--env")
+        .arg("base,prod")
+        .arg("--example")
+        .arg(&example_ok)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(password.as_bytes())
+        .unwrap();
+    let out_ok = child.wait_with_output().unwrap();
+    assert!(out_ok.status.success());
+    let stdout_ok = String::from_utf8_lossy(&out_ok.stdout);
+    assert!(!stdout_ok.contains("top_secret_token"));
+    assert!(!stdout_ok.contains("prod.internal"));
+
+    // 2. Missing key in .env.example -> exit 1
+    let example_missing = dir.path().join(".env.example.missing");
+    fs::write(&example_missing, "DB_HOST=\nMISSING_API_KEY=\n").unwrap();
+    let mut child = arca()
+        .arg("--vault")
+        .arg(&vault_path)
+        .arg("--password-stdin")
+        .arg("env")
+        .arg("check")
+        .arg("--project")
+        .arg("api")
+        .arg("--env")
+        .arg("base,prod")
+        .arg("--example")
+        .arg(&example_missing)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(password.as_bytes())
+        .unwrap();
+    let out_missing = child.wait_with_output().unwrap();
+    assert!(!out_missing.status.success());
+    assert!(String::from_utf8_lossy(&out_missing.stdout).contains("MISSING_API_KEY"));
+}

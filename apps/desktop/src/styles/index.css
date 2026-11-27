@@ -84,3 +84,23 @@ dialog::backdrop {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--text-muted);
 }
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .arca-print-sheet, .arca-print-sheet * {
+    visibility: visible;
+  }
+  .arca-print-sheet {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 100%;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+}

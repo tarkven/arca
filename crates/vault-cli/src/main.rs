@@ -152,6 +152,20 @@ fn run() -> Result<()> {
             args::RecoveryCommands::Reconstruct { slot } => {
                 commands::handle_recovery_reconstruct(&vault_path, slot, cli.password_stdin)?;
             }
+            args::RecoveryCommands::Sheet {
+                threshold,
+                shares,
+                out,
+            } => {
+                commands::handle_recovery_sheet(
+                    &vault_path,
+                    threshold,
+                    shares,
+                    &out,
+                    cli.password_stdin,
+                    cli.keyfile.as_ref(),
+                )?;
+            }
         },
         Commands::Run {
             project,
@@ -166,6 +180,25 @@ fn run() -> Result<()> {
                 cli.password_stdin,
                 cli.keyfile.as_ref(),
             )?;
+        }
+        Commands::Env(cmd) => match cmd {
+            args::EnvCommands::Check {
+                project,
+                env,
+                example,
+            } => {
+                commands::handle_env_check(
+                    &vault_path,
+                    &project,
+                    env.as_deref(),
+                    &example,
+                    cli.password_stdin,
+                    cli.keyfile.as_ref(),
+                )?;
+            }
+        },
+        Commands::Audit { json } => {
+            commands::handle_audit(&vault_path, json, cli.password_stdin, cli.keyfile.as_ref())?;
         }
         Commands::ExportBackup { destination } => {
             commands::handle_export_backup(&vault_path, destination)?;

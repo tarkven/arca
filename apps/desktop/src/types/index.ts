@@ -23,6 +23,13 @@ export interface EnvVarPair {
   value: string;
 }
 
+export interface PasskeyDetail {
+  credential_id_hex: string;
+  rp_id: string;
+  user_handle_hex: string;
+  sign_count: number;
+}
+
 export interface LoginDetail {
   uris: string[];
   username: string;
@@ -30,6 +37,7 @@ export interface LoginDetail {
   has_totp: boolean;
   totp_uri?: string;
   recovery_codes: string[];
+  passkeys?: PasskeyDetail[];
 }
 
 export interface DevSecretDetail {
@@ -125,6 +133,54 @@ export interface AppSettings {
   screen_capture_protection?: boolean;
   minimize_to_tray?: boolean;
   quick_search_shortcut?: string;
+  auto_start_ssh_agent?: boolean;
+}
+
+export type AuditCategory =
+  | 'reused_password'
+  | 'weak_password'
+  | 'missing_totp'
+  | 'aged_password'
+  | 'expiring_card';
+
+export interface AuditFinding {
+  item_id: string;
+  item_title: string;
+  severity: 'high' | 'medium' | 'low';
+  category: AuditCategory;
+  reason: string;
+}
+
+export interface AuditSummary {
+  total_items_audited: number;
+  high_count: number;
+  medium_count: number;
+  low_count: number;
+  reused_count: number;
+  weak_count: number;
+  missing_totp_count: number;
+  aged_count: number;
+  expiring_card_count: number;
+}
+
+export interface AuditReport {
+  summary: AuditSummary;
+  findings: AuditFinding[];
+}
+
+export interface RecoveryShardRender {
+  index: number;
+  total: number;
+  shard_string: string;
+  svg_qr: string;
+}
+
+export interface RecoverySheetData {
+  vault_name: string;
+  threshold: number;
+  total: number;
+  created_date: string;
+  shards: RecoveryShardRender[];
 }
 
 export interface KdfBenchmarkItem {

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { save } from '@tauri-apps/plugin-dialog';
 import { ipc } from '../lib/ipc';
+import { humanizeError } from '../lib/errors';
 import {
   Check,
   Copy,
@@ -102,7 +103,7 @@ export const DetailInspector: React.FC<DetailInspectorProps> = ({
       }, 3000);
     } catch (err: unknown) {
       setCopiedKey(fieldKey);
-      setCopiedStatus(String(err));
+      setCopiedStatus(humanizeError(err));
       setTimeout(() => {
         setCopiedKey(null);
       }, 3000);
@@ -477,6 +478,54 @@ export const DetailInspector: React.FC<DetailInspectorProps> = ({
               {item.login.uris.map((uri, idx) =>
                 renderField(`Target URI #${idx + 1}`, uri, `uri_${idx}`)
               )}
+
+              {item.login.passkeys && item.login.passkeys.length > 0 && (
+                <div
+                  style={{
+                    marginTop: '12px',
+                    padding: '12px',
+                    borderRadius: 'var(--radius-sm)',
+                    border: '1px solid var(--border-subtle)',
+                    background: 'var(--bg-list)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: '11px', fontWeight: 600, textTransform: 'uppercase', color: 'var(--text-muted)' }}>
+                      Stored Passkeys ({item.login.passkeys.length})
+                    </span>
+                    <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+                      v1.0 vault storage
+                    </span>
+                  </div>
+                  {item.login.passkeys.map((pk, idx) => (
+                    <div
+                      key={pk.credential_id_hex + idx}
+                      style={{
+                        padding: '8px',
+                        borderRadius: 'var(--radius-sm)',
+                        border: '1px solid var(--border-subtle)',
+                        background: 'var(--bg-canvas)',
+                        fontSize: '11px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '3px',
+                      }}
+                    >
+                      <div><strong>RP ID:</strong> <span className="font-mono">{pk.rp_id}</span></div>
+                      <div style={{ color: 'var(--text-secondary)' }}>
+                        <strong>Credential ID:</strong>{' '}
+                        <span className="font-mono">{pk.credential_id_hex.slice(0, 24)}…</span>
+                      </div>
+                      <div style={{ color: 'var(--text-muted)' }}>
+                        Sign count: {pk.sign_count}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </>
           )}
 
@@ -702,7 +751,7 @@ export const DetailInspector: React.FC<DetailInspectorProps> = ({
                         setExtractionMsg(`File successfully extracted to ${dest}`);
                         setTimeout(() => setExtractionMsg(null), 5000);
                       } catch (err: unknown) {
-                        setExtractionMsg(`Extraction failed: ${String(err)}`);
+                        setExtractionMsg(`Extraction failed: ${humanizeError(err)}`);
                       }
                     }}
                     style={{

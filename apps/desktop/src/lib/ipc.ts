@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
   AppSettings,
+  AuditReport,
   BrowserIntegrationInfo,
   CopyResult,
   ImportReport,
@@ -13,6 +14,7 @@ import type {
   PassphraseGenResult,
   PasswordGenResult,
   PasswordStrengthResult,
+  RecoverySheetData,
   SshAgentStatus,
   SshKeyGenResult,
   TotpSnapshot,
@@ -135,4 +137,13 @@ export const ipc = {
   focusMainWindow: (): Promise<void> => invoke('focus_main_window'),
   updateQuickSearchShortcut: (shortcut: string): Promise<void> =>
     invoke('update_quick_search_shortcut', { shortcut }),
+  auditVault: (): Promise<AuditReport> => invoke('audit_vault'),
+  generateRecoverySheetData: (threshold: number, total: number): Promise<RecoverySheetData> =>
+    invoke('generate_recovery_sheet_data', { threshold, total }),
+  exportRecoverySheetHtml: (
+    path: string,
+    threshold: number,
+    total: number,
+    shards: string[],
+  ): Promise<void> => invoke('export_recovery_sheet_html', { path, threshold, total, shards }),
 };

@@ -40,8 +40,16 @@ export const QuickSearch: React.FC = () => {
     const unlistenOpen = listen('arca://quick-search-opened', () => {
       setQuery('');
       setFeedback(null);
+      ipc
+        .getSettings()
+        .then((s) => document.documentElement.setAttribute('data-theme', s.theme))
+        .catch(() => {});
       refreshState('');
       setTimeout(() => inputRef.current?.focus(), 20);
+    });
+
+    const unlistenTheme = listen<string>('arca://theme-changed', (event) => {
+      document.documentElement.setAttribute('data-theme', event.payload);
     });
 
     const unlistenLocked = listen('arca://vault-locked', () => {
@@ -56,6 +64,7 @@ export const QuickSearch: React.FC = () => {
 
     return () => {
       unlistenOpen.then((u) => u());
+      unlistenTheme.then((u) => u());
       unlistenLocked.then((u) => u());
       window.removeEventListener('blur', handleBlur);
     };

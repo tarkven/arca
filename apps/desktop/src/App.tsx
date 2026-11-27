@@ -9,8 +9,9 @@ import { GeneratorModal } from './components/GeneratorModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ItemEditorModal } from './components/ItemEditorModal';
 import { PairingModal } from './components/PairingModal';
+import { SecurityAuditView } from './components/SecurityAuditView';
 import { ipc } from './lib/ipc';
-import type { AppSettings, ItemDetail, ItemSummary, UpsertItemRequest, VaultInfo } from './types';
+import type { AppSettings, AuditReport, ItemDetail, ItemSummary, UpsertItemRequest, VaultInfo } from './types';
 
 export const App: React.FC = () => {
   const [isUnlocked, setIsUnlocked] = useState(false);
@@ -26,6 +27,8 @@ export const App: React.FC = () => {
     clipboard_clear_seconds: 15,
   });
   const [biometricAvailable, setBiometricAvailable] = useState(false);
+  const [auditReport, setAuditReport] = useState<AuditReport | null>(null);
+  const [auditLoading, setAuditLoading] = useState(false);
 
   // Modals
   const [isGeneratorOpen, setIsGeneratorOpen] = useState(false);
@@ -121,9 +124,24 @@ export const App: React.FC = () => {
     }
   };
 
+  const refreshAudit = async () => {
+    setAuditLoading(true);
+    try {
+      const rep = await ipc.auditVault();
+      setAuditReport(rep);
+    } catch {
+      // Locked or error
+    } finally {
+      setAuditLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (isUnlocked) {
-      refreshItems(activeFilter, searchQuery);
+      refreshItems(activeFilter === 'audit' ? 'all' : activeFilter, searchQuery);
+      refreshAudit();
+    } else {
+      setAuditReport(null);
     }
   }, [isUnlocked, activeFilter, searchQuery]);
 
@@ -238,36 +256,55 @@ export const App: React.FC = () => {
         onLockNow={handleLock}
         theme={settings.theme}
         onToggleTheme={handleToggleTheme}
+        auditIssueCount={
+          auditReport
+            ? auditReport.summary.high_count + auditReport.summary.medium_count
+            : 0
+        }
       />
 
-      {/* Pane 2: Item List (300px) */}
-      <ItemList
-        items={items}
-        selectedId={selectedId}
-        onSelectItem={loadDetail}
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        onNewItem={() => {
-          setEditingItem(null);
-          setIsEditorOpen(true);
-        }}
-        activeFilterTitle={activeFilter.replace('_', ' ').toUpperCase()}
-      />
+      {activeFilter === 'audit' ? (
+        <SecurityAuditView
+          report={auditReport}
+          loading={auditLoading}
+          onRefresh={refreshAudit}
+          onSelectItem={(itemId) => {
+            setActiveFilter('all');
+            loadDetail(itemId);
+          }}
+        />
+      ) : (
+        <>
+          {/* Pane 2: Item List (300px) */}
+          <ItemList
+            items={items}
+            selectedId={selectedId}
+            onSelectItem={loadDetail}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            onNewItem={() => {
+              setEditingItem(null);
+              setIsEditorOpen(true);
+            }}
+            activeFilterTitle={activeFilter.replace('_', ' ').toUpperCase()}
+          />
 
-      {/* Pane 3: Detail Inspector (flex) */}
-      <DetailInspector
-        item={selectedDetail}
-        onEdit={(it) => {
-          setEditingItem(it);
-          setIsEditorOpen(true);
-        }}
-        onDelete={handleDeleteItem}
-        onRestore={handleRestoreItem}
-        onPurge={handlePurgeItem}
-        onToggleFavorite={handleToggleFavorite}
-        onCopyField={ipc.copySecretField}
-        onFetchTotp={ipc.getTotpCode}
-      />
+          {/* Pane 3: Detail Inspector (flex) */}
+          <DetailInspector
+            item={selectedDetail}
+            onEdit={(it) => {
+              setEditingItem(it);
+              setIsEditorOpen(true);
+            }}
+            onDelete={handleDeleteItem}
+            onRestore={handleRestoreItem}
+            onPurge={handlePurgeItem}
+            onToggleFavorite={handleToggleFavorite}
+            onCopyField={ipc.copySecretField}
+            onFetchTotp={ipc.getTotpCode}
+          />
+        </>
+      )}
 
       {/* Modals */}
       <GeneratorModal

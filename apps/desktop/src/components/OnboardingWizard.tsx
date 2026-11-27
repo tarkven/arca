@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { save } from '@tauri-apps/plugin-dialog';
-import { Check, Copy, Eye, EyeOff, Folder, Key, RefreshCw, Shield } from './Icon';
+import { Eye, EyeOff, Folder, Key, RefreshCw, Shield } from './Icon';
+import { RecoverySheetPreview } from './RecoverySheetPreview';
 import { ipc } from '../lib/ipc';
 import { humanizeError } from '../lib/errors';
 import type { PasswordStrengthResult, VaultInfo } from '../types';
@@ -31,8 +32,6 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
   // Step 3: Optional Shamir Recovery
   const [createdVaultInfo, setCreatedVaultInfo] = useState<VaultInfo | null>(null);
-  const [shards, setShards] = useState<string[]>([]);
-  const [shardsCopied, setShardsCopied] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -121,19 +120,6 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
       );
       setCreatedVaultInfo(info);
       setStep(3);
-    } catch (err: unknown) {
-      setError(humanizeError(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleGenerateShards = async () => {
-    setError(null);
-    setLoading(true);
-    try {
-      const generated = await ipc.generateShamirShards(3, 5);
-      setShards(generated);
     } catch (err: unknown) {
       setError(humanizeError(err));
     } finally {
@@ -555,66 +541,10 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         {step === 3 && createdVaultInfo && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div style={{ fontSize: '12px', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-              Your vault is encrypted and ready. Optionally generate <strong>3-of-5 Shamir recovery shards</strong> now so you can recover your vault if you ever forget your master passphrase.
+              Your vault is encrypted and ready. Optionally generate a <strong>3-of-5 Shamir QR Recovery Kit</strong> now to print or cold-store offline.
             </div>
 
-            {shards.length === 0 ? (
-              <button
-                type="button"
-                disabled={loading}
-                onClick={handleGenerateShards}
-                style={{
-                  padding: '9px 12px',
-                  border: '1px solid var(--border-strong)',
-                  borderRadius: 'var(--radius-sm)',
-                  background: 'var(--bg-list)',
-                  fontSize: '12px',
-                  fontWeight: 500,
-                  cursor: 'pointer',
-                }}
-              >
-                {loading ? 'Generating Shards...' : 'Generate 3-of-5 Recovery Shards'}
-              </button>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>3-OF-5 RECOVERY SHARDS</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(shards.join('\n'));
-                      setShardsCopied(true);
-                      setTimeout(() => setShardsCopied(false), 2000);
-                    }}
-                    style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', cursor: 'pointer' }}
-                  >
-                    {shardsCopied ? <Check size={12} /> : <Copy size={12} />}
-                    <span>{shardsCopied ? 'Copied' : 'Copy Shards'}</span>
-                  </button>
-                </div>
-                <div
-                  className="font-mono selectable"
-                  style={{
-                    padding: '10px',
-                    background: 'var(--bg-list)',
-                    border: '1px solid var(--border-subtle)',
-                    borderRadius: 'var(--radius-sm)',
-                    fontSize: '10px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '4px',
-                    maxHeight: '140px',
-                    overflowY: 'auto',
-                  }}
-                >
-                  {shards.map((s, idx) => (
-                    <div key={idx} style={{ wordBreak: 'break-all' }}>
-                      {s}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+            <RecoverySheetPreview threshold={3} total={5} />
 
             <button
               type="button"
@@ -629,7 +559,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 cursor: 'pointer',
               }}
             >
-              {shards.length > 0 ? 'Finish & Open Vault' : 'Skip for now (available anytime in Settings)'}
+              Finish &amp; Open Vault (or skip for later)
             </button>
           </div>
         )}
