@@ -1370,10 +1370,8 @@ pub fn handle_ssh_agent(
         println!("  export SSH_AUTH_SOCK=\"{sock_path}\"\n");
         println!("Press Ctrl+C to terminate and wipe keys from RAM.\n");
 
-        for stream in listener.incoming() {
-            if let Ok(mut stream) = stream {
-                let _ = agent.process_stream(&mut stream);
-            }
+        for mut stream in listener.incoming().flatten() {
+            let _ = agent.process_stream(&mut stream);
         }
     }
 

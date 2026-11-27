@@ -16,7 +16,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Install Linux System Dependencies (Tauri 2 + Tray + Global Shortcut)
         if: matrix.os == 'ubuntu-latest'
@@ -48,10 +48,10 @@ jobs:
     name: Frontend Typecheck & Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 20
 

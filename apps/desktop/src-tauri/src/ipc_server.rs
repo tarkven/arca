@@ -115,19 +115,17 @@ fn run_unix_socket_server(app_handle: tauri::AppHandle, state: Arc<AppState>) {
             let _ = fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600));
         }
 
-        for stream in listener.incoming() {
-            if let Ok(mut stream) = stream {
-                let app_clone = app_handle.clone();
-                let state_clone = Arc::clone(&state);
-                std::thread::spawn(move || {
-                    while let Ok(Some(msg_bytes)) = vault_nmh::read_framed_message(&mut stream) {
-                        let resp = handle_ipc_message(&msg_bytes, &app_clone, &state_clone);
-                        if vault_nmh::write_framed_message(&mut stream, &resp).is_err() {
-                            break;
-                        }
+        for mut stream in listener.incoming().flatten() {
+            let app_clone = app_handle.clone();
+            let state_clone = Arc::clone(&state);
+            std::thread::spawn(move || {
+                while let Ok(Some(msg_bytes)) = vault_nmh::read_framed_message(&mut stream) {
+                    let resp = handle_ipc_message(&msg_bytes, &app_clone, &state_clone);
+                    if vault_nmh::write_framed_message(&mut stream, &resp).is_err() {
+                        break;
                     }
-                });
-            }
+                }
+            });
         }
     }
 }
