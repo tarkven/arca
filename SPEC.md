@@ -83,9 +83,9 @@ $$\text{Data} = [0\text{x}01] \parallel \text{len}_{u32}(\text{Passphrase}) \par
 ### 2.3 Key Encryption Key (KEK) Derivation
 The 32-byte `CompositeKey` is fed into **Argon2id**:
 $$\text{KEK} = \text{Argon2id}(P = \text{CompositeKey}, S = \text{SlotSalt}_{32}, t = \text{iterations}, m = \text{memory\_kib}, p = \text{parallelism}, L = 32)$$
-- Default profile: $m = 65536 \text{ KiB}$ (64 MiB), $t = 3$, $p = 4$.
-- Interactive / constrained profile: $m = 32768 \text{ KiB}$ (32 MiB), $t = 4$, $p = 2$.
-- Cold-Storage profile: $m = 262144 \text{ KiB}$ (256 MiB), $t = 6$, $p = 8$.
+- Default portable baseline: $m = 65536 \text{ KiB}$ (64 MiB), $t = 3$, $p = 4$.
+- Adaptive hardware benchmark (`arca benchmark` / Desktop Settings): measures 64 / 128 / 256 / 512 MiB ($t = 3, p = 4$) against a 300–600 ms interactive target.
+- **KDF Upgrade Behavior (`upgrade_kdf_params`):** Updates `FileHeader` KDF parameters, re-encrypts the active key slot and payload extent with the new header AAD. Because `FileHeader[0..128]` is bound into every slot's AAD, upgrading KDF parameters on a dual/hidden vault requires exporting or re-provisioning the hidden slot.
 
 #### 2.3.1 KDF Parameter Validation & Anti-DoS Invariants
 To prevent memory-exhaustion or compute-exhaustion denial-of-service (DoS) attacks from maliciously corrupted container headers, all parsers strictly enforce the following parameter boundaries before invoking Argon2id:
@@ -232,9 +232,10 @@ The decrypted payload is a canonical CBOR document adhering to schema version 1:
 
 ```json
 {
-  "version": 1,
+  "schema_version": 1,
   "created_at": 1774434231,
   "updated_at": 1774434231,
+  "items": [ /* Polymorphic Item List (LoginData with PasskeyCredential, DevSecretData with ssh_agent_enabled, etc.) */ ],
   "folders": [
     {
       "id": "uuid-v4",
@@ -243,8 +244,7 @@ The decrypted payload is a canonical CBOR document adhering to schema version 1:
     }
   ],
   "tags": ["prod", "finance", "infra"],
-  "items": [ /* Polymorphic Item List */ ],
-  "trash": [ /* Soft-Deleted Items */ ]
+  "purged_items": { /* Map<Uuid, i64> tombstones for deterministic sync */ }
 }
 ```
 
@@ -294,10 +294,10 @@ To guarantee crash resilience and prevent data loss during power failure or unex
 
 ## 7. Security Hardening & Isolation Architecture
 
-1. **Pure Cryptographic Boundary (`vault-crypto`):**
-   - Pure Rust `#![forbid(unsafe_code)]`.
-   - Zero I/O, zero network, zero OS-specific dependencies.
-   - Deterministic test vectors and standard primitives only.
+1. **Pure Cryptographic & Core Boundaries (`vault-crypto`, `vault-core`):**
+   - Pure Rust `#![forbid(unsafe_code)]` enforced on both `vault-crypto` and `vault-core`.
+   - `vault-crypto` has zero I/O, zero network, and zero OS-specific dependencies.
+   - `vault-core` houses item models, TOTP, PSL domain matching, offline security audit (`audit`), Shamir GF(256) with 4-byte BLAKE3 checksums and SVG QR recovery sheets (`recovery_sheet`), and `.env` utilities (`env_utils`).
 2. **Platform Memory Locking (`vault-format::memlock`):**
    - Key material memory pages locked against OS swap/hibernation:
      - Windows: `VirtualLock` via Windows API (with working set size adjustments).

@@ -666,7 +666,7 @@ export const ItemEditorModal: React.FC<ItemEditorModalProps> = ({
                 <input
                   type="text"
                   required
-                  placeholder="D:\Documents\confidential.pdf"
+                  placeholder="/path/to/confidential.pdf"
                   value={filePath}
                   onChange={(e) => setFilePath(e.target.value)}
                   style={{

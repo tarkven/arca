@@ -8,10 +8,13 @@ Set-Location $RootDir
 
 Write-Host "==> Building Frontend Assets..." -ForegroundColor Cyan
 npm --prefix apps/desktop run build
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 npm --prefix apps/browser-ext run build
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "==> Building ARCA Release Binaries..." -ForegroundColor Cyan
 cargo build --release -p vault-cli -p vault-nmh -p arca-desktop
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $DistDir = Join-Path $RootDir "dist\arca-portable"
 if (Test-Path $DistDir) {
@@ -28,6 +31,8 @@ if (Test-Path "target\release\arca-desktop.exe") {
 
 Copy-Item -Recurse "apps\browser-ext\dist" -Destination "$DistDir\browser-extension"
 Copy-Item "README.md" -Destination "$DistDir\README.txt"
+Copy-Item "LICENSE-MIT" -Destination "$DistDir\LICENSE-MIT"
+Copy-Item "LICENSE-APACHE" -Destination "$DistDir\LICENSE-APACHE"
 
 Write-Host "==> Generating Cryptographic Checksums (SHA-256)..." -ForegroundColor Cyan
 $Hashes = Get-ChildItem -File $DistDir | ForEach-Object {

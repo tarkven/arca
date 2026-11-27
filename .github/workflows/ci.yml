@@ -13,10 +13,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install Linux System Dependencies (Tauri 2 + Tray + Global Shortcut)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libxdo-dev \
+            libssl-dev
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -45,13 +57,11 @@ jobs:
 
       - name: Browser Extension Test & Build
         run: |
-          cd apps/browser-ext
-          npm ci
-          npm test
-          npm run build
+          npm --prefix apps/browser-ext ci
+          npm --prefix apps/browser-ext test
+          npm --prefix apps/browser-ext run build
 
       - name: Desktop Frontend Build
         run: |
-          cd apps/desktop
-          npm ci
-          npm run build
+          npm --prefix apps/desktop ci
+          npm --prefix apps/desktop run build

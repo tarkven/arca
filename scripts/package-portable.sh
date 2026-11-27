@@ -28,6 +28,8 @@ fi
 
 cp -r apps/browser-ext/dist "${DIST_DIR}/browser-extension"
 cp README.md "${DIST_DIR}/README.txt"
+cp LICENSE-MIT "${DIST_DIR}/LICENSE-MIT"
+cp LICENSE-APACHE "${DIST_DIR}/LICENSE-APACHE"
 
 echo "==> Generating Cryptographic Checksums (SHA-256)..."
 cd "${DIST_DIR}"

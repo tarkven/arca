@@ -126,6 +126,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       if (!dialog.open) dialog.showModal();
     } else {
       if (dialog.open) dialog.close();
+      setShards([]);
+      setNewPass('');
+      setConfirmPass('');
+      setKdfCurrentPass('');
+      setBioPass('');
+      setOtherVaultPass('');
     }
   }, [isOpen]);
 
@@ -841,7 +847,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div style={{ fontSize: '12px', fontWeight: 600, marginBottom: '6px' }}>
                   Printable Offline QR Recovery Kit
                 </div>
-                <RecoverySheetPreview threshold={threshold} total={totalShards} />
+                <RecoverySheetPreview key={isOpen ? 'open' : 'closed'} threshold={threshold} total={totalShards} />
               </div>
             </div>
           )}
@@ -862,7 +868,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <input
                     type="text"
-                    placeholder="D:\Backups\vault_remote.vlt"
+                    placeholder="/path/to/vault_remote.vlt"
                     value={otherVaultPath}
                     onChange={(e) => setOtherVaultPath(e.target.value)}
                     style={{
@@ -915,7 +921,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <input
                     type="text"
-                    placeholder="D:\Backups\vault_remote.key"
+                    placeholder="/path/to/vault_remote.key"
                     value={otherKeyfilePath}
                     onChange={(e) => setOtherKeyfilePath(e.target.value)}
                     style={{

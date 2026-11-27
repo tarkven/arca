@@ -66,7 +66,10 @@ ARCA (`.vlt`) is engineered to provide military-grade confidentiality, integrity
   1. **Automatic Zeroization on Drop:** All sensitive buffers (`CompositeKey`, `KEK`, `VEK`, subkeys, decrypted passwords) are wrapped in `Zeroizing<T>` or `SecretBox<T>`. When dropped, their underlying memory is securely overwritten with zeroes before deallocation.
   2. **OS Memory Locking:** Critical key buffers are locked into physical RAM using `VirtualLock` on Windows and `mlock` on Unix, preventing the OS kernel from writing them to swap/hibernation storage.
   3. **Redacted Debug Implementations:** Secret structures explicitly forbid deriving `fmt::Debug` and `fmt::Display`. Custom formatters print `[REDACTED]`, preventing secrets from appearing in panic logs, stack traces, or console output.
-  4. **Configurable Auto-Lock:** Memory keys are purged on user idle (default 5 minutes) or system sleep.
+  4. **Configurable Auto-Lock & OS Session-Lock Hooks:** Memory keys are purged on user idle (default 5 minutes), Windows OS session lock (`WTSRegisterSessionNotification` / `WM_WTSSESSION_CHANGE` for `Win+L`), and power suspend (`PBT_APMSUSPEND`).
+  5. **Anti-Screen-Capture Protection:** Main and Quick-Search desktop windows enforce `window.set_content_protected(true)` (`WDA_EXCLUDEFROMCAPTURE` on Windows / `NSWindowSharingNone` on macOS) by default.
+  6. **Purity & Fuzzing Boundaries:** Both `vault-crypto` and `vault-core` enforce `#![forbid(unsafe_code)]`, all platform FFI is isolated behind `// SAFETY:` comments, and 11 `proptest` fuzz targets continuously exercise header, slot, payload, CBOR, TOTP, importer, PSL, Shamir, and SSH agent parsers.
+  7. **Zero-HTTP Browser Bridge:** Browser communication uses local Native Messaging (`arca-nmh`) over user-scoped Named Pipes / Unix Domain Sockets with X25519 + SAS pairing and XChaCha20-Poly1305 framing.
 
 ### 3.6 Clipboard Hijacking & Snooping
 - **Threat:** Background processes poll the OS clipboard to capture copied passwords or TOTP codes.
@@ -100,9 +103,11 @@ The following attack vectors cannot be defended against by any software-based se
 4. **Data Recovery Without Credentials / Shamir Shares:**
    There are zero backdoors, master recovery keys, or escrow mechanisms. If the user loses both their passphrase and their recovery shares, the data is mathematically lost forever.
 5. **Same-User Session Malware vs. Device Biometrics (DPAPI / Windows Hello):**
-   Windows DPAPI and Windows Hello user-consent prompts (`Windows.Security.Credentials.UI.UserConsentVerifier`) protect against offline disk theft (e.g., extracted drive, stolen cold laptop) and casual physical access. Biometric tokens (`.arca_bio_<hash>`) are strictly isolated within `%LOCALAPPDATA%\arca\` (or `~/.cache/arca/` on Linux) and are **never** written to portable USB vault directories. They do **not** defend against active malware executing in the exact same Windows user session while the user is logged in. The master passphrase remains the root cryptographic authority.
+   Windows DPAPI and native WinRT Windows Hello user-consent prompts (`Windows.Security.Credentials.UI.UserConsentVerifier`) protect against offline disk theft (e.g., extracted drive, stolen cold laptop) and casual physical access. Biometric tokens (`.arca_bio_<hash>`) are strictly isolated within `%LOCALAPPDATA%\arca\` (or `~/.cache/arca/` on Linux) and are **never** written to portable USB vault directories. They do **not** defend against active malware executing in the exact same Windows user session while the user is logged in. The master passphrase remains the root cryptographic authority.
 6. **Container Header Memory-Exhaustion DoS Defenses:**
    Attacker-crafted or corrupted vault headers specifying astronomical memory costs (e.g. 16+ GiB) or excessive iteration counts are rejected immediately via strict parser invariant checks ($m \le 1048576 \text{ KiB}$, $t \le 50$, $p \le 32$) in 0 milliseconds before allocating RAM or calling the Argon2id engine.
+7. **v1.0.0 Passkey Scope:**
+   In v1.0.0, `PasskeyCredential` is supported as encrypted vault storage and inspector UI only. Live `navigator.credentials.create` / `.get` browser interception is intentionally deferred to v1.1 to avoid interfering with hardware FIDO2 keys or platform authenticators.
 
 ---
 
