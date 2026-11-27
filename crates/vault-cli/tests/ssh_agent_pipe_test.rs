@@ -152,17 +152,26 @@ fn test_live_ssh_agent_pipe_socket_full_lifecycle() {
         {
             use std::os::unix::net::UnixListener;
             let listener = UnixListener::bind(&server_sock_path).expect("bind unix socket");
+            listener
+                .set_nonblocking(true)
+                .expect("set_nonblocking unix listener");
             let _ = ready_tx.send(());
-            for stream in listener.incoming() {
+            loop {
                 if stop_rx.try_recv().is_ok() {
                     break;
                 }
-                if let Ok(mut s) = stream {
-                    let agent_ref = server_agent.lock().expect("agent mutex");
-                    let _ = agent_ref.process_stream(&mut s);
-                }
-                if stop_rx.try_recv().is_ok() {
-                    break;
+                match listener.accept() {
+                    Ok((mut s, _)) => {
+                        let _ = s.set_nonblocking(false);
+                        let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                        let _ = s.set_write_timeout(Some(std::time::Duration::from_secs(5)));
+                        let agent_ref = server_agent.lock().expect("agent mutex");
+                        let _ = agent_ref.process_stream(&mut s);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(15));
+                    }
+                    Err(_) => break,
                 }
             }
         }
@@ -177,7 +186,12 @@ fn test_live_ssh_agent_pipe_socket_full_lifecycle() {
         .open(&pipe_name)
         .expect("open named pipe");
     #[cfg(not(windows))]
-    let mut client_stream = std::os::unix::net::UnixStream::connect(&sock_path).expect("connect");
+    let mut client_stream = {
+        let s = std::os::unix::net::UnixStream::connect(&sock_path).expect("connect");
+        let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+        let _ = s.set_write_timeout(Some(std::time::Duration::from_secs(5)));
+        s
+    };
 
     let mut req_identities = Vec::new();
     req_identities.extend_from_slice(&1u32.to_be_bytes());
@@ -264,6 +278,7 @@ fn test_live_ssh_agent_pipe_socket_full_lifecycle() {
         assert_eq!(g.key_count(), 0);
     }
 
+    #[cfg(windows)]
     let _ = ready_rx.recv();
 
     #[cfg(windows)]
@@ -284,8 +299,12 @@ fn test_live_ssh_agent_pipe_socket_full_lifecycle() {
         }
     };
     #[cfg(not(windows))]
-    let mut locked_client_stream =
-        std::os::unix::net::UnixStream::connect(&sock_path).expect("connect locked");
+    let mut locked_client_stream = {
+        let s = std::os::unix::net::UnixStream::connect(&sock_path).expect("connect locked");
+        let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+        let _ = s.set_write_timeout(Some(std::time::Duration::from_secs(5)));
+        s
+    };
 
     locked_client_stream
         .write_all(&req_identities)

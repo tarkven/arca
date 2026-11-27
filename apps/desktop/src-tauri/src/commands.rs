@@ -1894,20 +1894,22 @@ pub fn start_ssh_agent_internal(state: &AppState) -> Result<SshAgentStatus, Stri
             use std::os::unix::net::UnixListener;
             let _ = std::fs::remove_file(&pipe_path);
             if let Ok(listener) = UnixListener::bind(&pipe_path) {
-                for stream in listener.incoming() {
+                let _ = listener.set_nonblocking(true);
+                loop {
                     if stop_rx.try_recv().is_ok() {
                         break;
                     }
-                    if let Ok(mut s) = stream {
-                        if stop_rx.try_recv().is_ok() {
-                            break;
+                    match listener.accept() {
+                        Ok((mut s, _)) => {
+                            let _ = s.set_nonblocking(false);
+                            if shared_state.is_unlocked() {
+                                let _ = agent.process_stream(&mut s);
+                            }
                         }
-                        if shared_state.is_unlocked() {
-                            let _ = agent.process_stream(&mut s);
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(std::time::Duration::from_millis(15));
                         }
-                    }
-                    if stop_rx.try_recv().is_ok() {
-                        break;
+                        Err(_) => break,
                     }
                 }
                 let _ = std::fs::remove_file(&pipe_path);
