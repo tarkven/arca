@@ -1,0 +1,20 @@
+[package]
+name = "vault-nmh"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Native messaging host relay for ARCA browser integration"
+
+[[bin]]
+name = "arca-nmh"
+path = "src/main.rs"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+blake3 = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

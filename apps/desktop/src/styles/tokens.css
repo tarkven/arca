@@ -1,0 +1,71 @@
+/* Swiss-engineered design system tokens for ARCA */
+
+:root,
+[data-theme="light"] {
+  --bg-sidebar: #F6F6F4;
+  --bg-list: #FAFAFA;
+  --bg-canvas: #FFFFFF;
+  --bg-hover: #EFEFED;
+  --bg-active: #E8E8E5;
+  --border-subtle: #E6E6E3;
+  --border-strong: #D4D4CF;
+  --text-primary: #141413;
+  --text-secondary: #5C5C57;
+  --text-muted: #8C8C85;
+  --accent: #18181B;
+  --accent-fg: #FFFFFF;
+  --accent-focus: #2563EB;
+
+  --status-success: #15803D;
+  --status-warning: #B45309;
+  --status-danger: #DC2626;
+
+  --font-sans: "Segoe UI Variable", -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
+  --font-mono: "Cascadia Mono", "JetBrains Mono", ui-monospace, Consolas, monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --transition-fast: 120ms ease-out;
+}
+
+[data-theme="dark"] {
+  --bg-sidebar: #0C0C0D;
+  --bg-list: #111113;
+  --bg-canvas: #161618;
+  --bg-hover: #1D1D20;
+  --bg-active: #252529;
+  --border-subtle: #232327;
+  --border-strong: #323238;
+  --text-primary: #F3F3F5;
+  --text-secondary: #A0A0A8;
+  --text-muted: #6E6E77;
+  --accent: #F3F3F5;
+  --accent-fg: #111113;
+  --accent-focus: #3B82F6;
+
+  --status-success: #22C55E;
+  --status-warning: #F59E0B;
+  --status-danger: #EF4444;
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-theme="system"] {
+    --bg-sidebar: #0C0C0D;
+    --bg-list: #111113;
+    --bg-canvas: #161618;
+    --bg-hover: #1D1D20;
+    --bg-active: #252529;
+    --border-subtle: #232327;
+    --border-strong: #323238;
+    --text-primary: #F3F3F5;
+    --text-secondary: #A0A0A8;
+    --text-muted: #6E6E77;
+    --accent: #F3F3F5;
+    --accent-fg: #111113;
+    --accent-focus: #3B82F6;
+
+    --status-success: #22C55E;
+    --status-warning: #F59E0B;
+    --status-danger: #EF4444;
+  }
+}

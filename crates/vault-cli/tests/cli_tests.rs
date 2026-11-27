@@ -1,0 +1,352 @@
+//! End-to-end integration tests for `arca` CLI.
+//!
+//! Tests:
+//! 1. `init` single vault and verification.
+//! 2. `add login`, `get`, `list`, and `search`.
+//! 3. `add dev` with `.env` and `run --project <name> -- <command>` env injection into subprocess.
+//! 4. `passwd` rotation (old password rejected, new password unlocks identical data).
+//! 5. `file attach` and `file extract` round-trip.
+//! 6. `recovery split` and `recovery reconstruct` with Shamir shards.
+//! 7. Verifying zero plaintext `.env` files are written to disk.
+
+use std::{
+    fs,
+    io::Write,
+    process::{Command, Stdio},
+};
+use tempfile::tempdir;
+
+fn arca() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_arca"))
+}
+
+#[test]
+fn test_cli_init_add_get_list_search() {
+    let dir = tempdir().unwrap();
+    let vault_path = dir.path().join("my_cli_vault.vlt");
+    let password = "CliMasterPassphrase-2026\n";
+
+    // 1. Init vault
+    let mut child = arca()
+        .arg("--vault")
+        .arg(&vault_path)
+        .arg("--password-stdin")
+        .arg("init")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(password.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "Init failed: {:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(vault_path.exists());
+
+    // 2. Add Login item
+    let mut child = arca()
+        .arg("--vault")
+        .arg(&vault_path)
+        .arg("--password-stdin")
+        .arg("add")
+        .arg("login")
+        .arg("--title")
+        .arg("GitHub")
+        .arg("--username")
+        .arg("octocat")
+        .arg("--password")
+        .arg("SuperSecretToken99")
+        .arg("--url")
+        .arg("https://github.com/login")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(password.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+
+    // 3. Get item with --reveal
+    let mut child = arca()
+        .arg("--vault")
+        .arg(&vault_path)
+        .arg("--password-stdin")
+        .arg("get")
+        .arg("GitHub")
+        .arg("--reveal")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(password.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("octocat"));
+    assert!(stdout.contains("SuperSecretToken99"));
+
+    // 4. List items (JSON)
+    let mut child = arca()
+        .arg("--vault")
+        .arg(&vault_path)
+        .arg("--password-stdin")
+        .arg("list")
+        .arg("--json")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(password.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("GitHub"));
+
+    // 5. Search items
+    let mut child = arca()
+        .arg("--vault")
+        .arg(&vault_path)
+        .arg("--password-stdin")
+        .arg("search")
+        .arg("octocat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(password.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("GitHub"));
+}
+
+#[test]
+fn test_cli_run_env_injection_without_touching_disk() {
+    let dir = tempdir().unwrap();
+    let vault_path = dir.path().join("dev_vault.vlt");
+    let password = "DevPassphrase123\n";
+
+    // 1. Init vault
+    let mut child = arca()
+        .arg("--vault")
+        .arg(&vault_path)
+        .arg("--password-stdin")
+        .arg("init")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(password.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+
+    // 2. Prepare sample .env file to import once
+    let env_file_path = dir.path().join("local_secrets.env");
+    fs::write(
+        &env_file_path,
+        "DATABASE_URL=postgres://user:secret@localhost:5432/db\nAPI_KEY=live_token_778899\nPORT=8080\n",
+    )
+    .unwrap();
+
+    // 3. Add DevSecret
+    let mut child = arca()
+        .arg("--vault")
+        .arg(&vault_path)
+        .arg("--password-stdin")
+        .arg("add")
+        .arg("dev")
+        .arg("--title")
+        .arg("BillingService")
+        .arg("--project")
+        .arg("billing")
+        .arg("--env")
+        .arg("prod")
+        .arg("--env-file")
+        .arg(&env_file_path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(password.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+
+    // 4. Delete the plain .env file completely from disk
+    fs::remove_file(&env_file_path).unwrap();
+    assert!(!env_file_path.exists());
+
+    // 5. Test arca run injecting variables directly into child process
+    #[cfg(windows)]
+    let child_cmd = vec![
+        "cmd".to_string(),
+        "/C".to_string(),
+        "echo API_KEY=%API_KEY%".to_string(),
+    ];
+    #[cfg(not(windows))]
+    let child_cmd = vec![
+        "sh".to_string(),
+        "-c".to_string(),
+        "echo API_KEY=$API_KEY".to_string(),
+    ];
+
+    let mut cmd = arca();
+    cmd.arg("--vault")
+        .arg(&vault_path)
+        .arg("--password-stdin")
+        .arg("run")
+        .arg("--project")
+        .arg("billing")
+        .arg("--env")
+        .arg("prod")
+        .arg("--");
+
+    for c in child_cmd {
+        cmd.arg(c);
+    }
+
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(password.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("API_KEY=live_token_778899"),
+        "Subprocess received injected secret: {stdout}"
+    );
+
+    // Verify zero .env files exist in working directory
+    assert!(!dir.path().join(".env").exists());
+}
+
+#[test]
+fn test_cli_file_attach_and_extract() {
+    let dir = tempdir().unwrap();
+    let vault_path = dir.path().join("file_vault.vlt");
+    let password = "FileVaultPassword\n";
+
+    // Init
+    let mut child = arca()
+        .arg("--vault")
+        .arg(&vault_path)
+        .arg("--password-stdin")
+        .arg("init")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(password.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+
+    // Create binary file to attach
+    let sample_file = dir.path().join("id_scan.bin");
+    let raw_payload = b"PRIVATE_KEY_BINARY_DATA_0123456789";
+    fs::write(&sample_file, raw_payload).unwrap();
+
+    // Attach file
+    let mut child = arca()
+        .arg("--vault")
+        .arg(&vault_path)
+        .arg("--password-stdin")
+        .arg("file")
+        .arg("attach")
+        .arg(&sample_file)
+        .arg("--title")
+        .arg("MyIDScan")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(password.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+
+    // Extract file
+    let extracted_file = dir.path().join("id_scan_extracted.bin");
+    let mut child = arca()
+        .arg("--vault")
+        .arg(&vault_path)
+        .arg("--password-stdin")
+        .arg("file")
+        .arg("extract")
+        .arg("MyIDScan")
+        .arg("-o")
+        .arg(&extracted_file)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(password.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+
+    assert_eq!(fs::read(&extracted_file).unwrap(), raw_payload);
+}

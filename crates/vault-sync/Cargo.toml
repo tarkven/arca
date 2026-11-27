@@ -1,0 +1,25 @@
+[package]
+name = "vault-sync"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Offline delta merging and peer-to-peer sync engine for ARCA"
+
+[dependencies]
+vault-crypto = { workspace = true }
+vault-format = { workspace = true }
+vault-core = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+blake3 = { workspace = true }
+ciborium = { workspace = true }
+chacha20poly1305 = { workspace = true }
+x25519-dalek = { workspace = true }
+rand_core = { workspace = true }
+zeroize = { workspace = true }
+data-encoding = { workspace = true }
+thiserror = { workspace = true }

@@ -1,0 +1,10 @@
+{
+  "name": "arca-workspace",
+  "private": true,
+  "scripts": {
+    "desktop": "npm --prefix apps/desktop run tauri dev",
+    "desktop:build": "npm --prefix apps/desktop run tauri build",
+    "browser-ext:build": "npm --prefix apps/browser-ext run build",
+    "browser-ext:test": "npm --prefix apps/browser-ext test"
+  }
+}

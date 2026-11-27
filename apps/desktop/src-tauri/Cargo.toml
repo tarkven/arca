@@ -1,0 +1,52 @@
+[package]
+name = "arca-desktop"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Portable Desktop App for ARCA Universal Secrets Manager"
+
+[lib]
+name = "arca_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "arca-desktop"
+path = "src/main.rs"
+
+[dependencies]
+vault-crypto = { workspace = true }
+vault-format = { workspace = true }
+vault-core = { workspace = true }
+vault-sync = { workspace = true }
+vault-nmh = { workspace = true }
+tauri = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+blake3 = { workspace = true }
+zeroize = { workspace = true }
+arboard = { workspace = true }
+rand = { workspace = true }
+rand_core = { workspace = true }
+secrecy = { workspace = true }
+tauri-plugin-dialog = "2.7.3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59.0", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Pipes",
+    "Win32_System_IO",
+    "Win32_Security",
+] }
+
+[build-dependencies]
+tauri-build = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
