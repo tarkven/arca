@@ -166,6 +166,20 @@ pub enum Commands {
     /// Benchmark Argon2id KDF profiles (64/128/256/512 MiB) on the current CPU.
     Benchmark,
 
+    /// Run a local health & environment diagnostic report (vault, NMH, SSH agent, portability).
+    Doctor {
+        /// Also prompt for credentials to verify full AEAD payload & CBOR integrity.
+        #[arg(long)]
+        verify: bool,
+    },
+
+    /// Generate shell autocompletion scripts (powershell, bash, zsh, fish).
+    Completions {
+        /// Target shell.
+        #[arg(value_enum)]
+        shell: CompletionShell,
+    },
+
     /// Native messaging host registration for browser extension integration.
     #[command(subcommand)]
     NativeHost(NativeHostCommands),
@@ -184,7 +198,7 @@ pub enum Commands {
     /// Import secrets and logins from Chrome, Bitwarden, Edge, or CSV.
     Import {
         /// Format of the input export file.
-        #[arg(short, long)]
+        #[arg(long)]
         format: ImportFormat,
         /// Path to the export file.
         #[arg(short, long)]
@@ -391,6 +405,15 @@ pub enum SyncCommands {
         /// Peer sync pairing ticket (arca-sync://...).
         ticket: String,
     },
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompletionShell {
+    #[value(name = "powershell")]
+    PowerShell,
+    Bash,
+    Zsh,
+    Fish,
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]

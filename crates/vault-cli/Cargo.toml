@@ -25,6 +25,7 @@ data-encoding = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 clap = { workspace = true }
+clap_complete = { workspace = true }
 dialoguer = { workspace = true }
 rpassword = { workspace = true }
 comfy-table = { workspace = true }

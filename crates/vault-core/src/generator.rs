@@ -125,6 +125,54 @@ pub fn estimate_entropy_bits(length: usize, charset_size: usize) -> f64 {
     (length as f64) * (charset_size as f64).log2()
 }
 
+/// Offline `zxcvbn` password strength evaluation result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasswordStrength {
+    /// Strength score from 0 (very weak) to 4 (very strong).
+    pub score: u8,
+    /// Human-readable offline crack-time estimate.
+    pub crack_time_display: String,
+    /// Actionable improvement hint, if any.
+    pub feedback: String,
+}
+
+/// Evaluates password strength strictly offline using `zxcvbn`.
+#[must_use]
+pub fn evaluate_password_strength(password: &str, user_inputs: &[&str]) -> PasswordStrength {
+    if password.is_empty() {
+        return PasswordStrength {
+            score: 0,
+            crack_time_display: "instant".to_string(),
+            feedback: "Enter a master passphrase or generate a Diceware phrase.".to_string(),
+        };
+    }
+
+    let estimate = zxcvbn::zxcvbn(password, user_inputs);
+    let score = u8::from(estimate.score());
+    let crack_time_display = estimate
+        .crack_times()
+        .offline_slow_hashing_1e4_per_second()
+        .to_string();
+
+    let feedback = if let Some(fb) = estimate.feedback() {
+        if let Some(warning) = fb.warning() {
+            warning.to_string()
+        } else if let Some(first_sug) = fb.suggestions().first() {
+            first_sug.to_string()
+        } else {
+            String::new()
+        }
+    } else {
+        String::new()
+    };
+
+    PasswordStrength {
+        score,
+        crack_time_display,
+        feedback,
+    }
+}
+
 /// Built-in word list for offline Diceware passphrase generation.
 static WORD_LIST: &[&str] = &[
     "acorn",

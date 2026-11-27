@@ -350,3 +350,49 @@ fn test_cli_file_attach_and_extract() {
 
     assert_eq!(fs::read(&extracted_file).unwrap(), raw_payload);
 }
+
+#[test]
+fn test_cli_doctor_and_completions() {
+    let dir = tempdir().unwrap();
+    let vault_path = dir.path().join("doctor_vault.vlt");
+    let password = "DoctorTestPassphrase-2026\n";
+
+    let mut child = arca()
+        .arg("--vault")
+        .arg(&vault_path)
+        .arg("--password-stdin")
+        .arg("init")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(password.as_bytes())
+        .unwrap();
+    assert!(child.wait_with_output().unwrap().status.success());
+
+    let doc_out = arca()
+        .arg("--vault")
+        .arg(&vault_path)
+        .arg("doctor")
+        .output()
+        .unwrap();
+    assert!(doc_out.status.success());
+    let doc_stdout = String::from_utf8_lossy(&doc_out.stdout);
+    assert!(doc_stdout.contains("ARCA Diagnostic Report"));
+    assert!(doc_stdout.contains("64 KiB aligned: yes"));
+    assert!(doc_stdout.contains("Argon2id"));
+
+    let comp_out = arca()
+        .arg("completions")
+        .arg("powershell")
+        .output()
+        .unwrap();
+    assert!(comp_out.status.success());
+    let comp_stdout = String::from_utf8_lossy(&comp_out.stdout);
+    assert!(comp_stdout.contains("arca"));
+}

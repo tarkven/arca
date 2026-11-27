@@ -31,6 +31,7 @@ x25519-dalek = { workspace = true }
 psl = { workspace = true }
 url = { workspace = true }
 regex-lite = { workspace = true }
+zxcvbn = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

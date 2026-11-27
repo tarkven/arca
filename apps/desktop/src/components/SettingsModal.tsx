@@ -1,8 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Check, Copy, Fingerprint, Globe, Shield, Trash2, X } from './Icon';
-import type { AppSettings, ImportReport, MergeReport, P2pPullResult, PairedClient, SshAgentStatus } from '../types';
+import type {
+  AppSettings,
+  BrowserIntegrationInfo,
+  ImportReport,
+  KdfBenchmarkItem,
+  MergeReport,
+  P2pPullResult,
+  PairedClient,
+  SshAgentStatus,
+} from '../types';
 import { ipc } from '../lib/ipc';
+import { humanizeError } from '../lib/errors';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -66,7 +76,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [theme, setTheme] = useState(settings.theme);
   const [autoLockMinutes, setAutoLockMinutes] = useState(settings.auto_lock_minutes);
   const [clipboardSeconds, setClipboardSeconds] = useState(settings.clipboard_clear_seconds);
+  const [screenCaptureProtection, setScreenCaptureProtection] = useState(
+    settings.screen_capture_protection ?? true,
+  );
+  const [minimizeToTray, setMinimizeToTray] = useState(settings.minimize_to_tray ?? true);
+  const [quickShortcut, setQuickShortcut] = useState(
+    settings.quick_search_shortcut || 'Ctrl+Shift+Space',
+  );
+  const [shortcutMsg, setShortcutMsg] = useState<string | null>(null);
   const [savedStatus, setSavedStatus] = useState(false);
+
+  // KDF Benchmark & Upgrade state
+  const [kdfResults, setKdfResults] = useState<KdfBenchmarkItem[]>([]);
+  const [kdfBenchLoading, setKdfBenchLoading] = useState(false);
+  const [kdfCurrentPass, setKdfCurrentPass] = useState('');
+  const [kdfDualConfirm, setKdfDualConfirm] = useState(false);
+  const [kdfMsg, setKdfMsg] = useState<string | null>(null);
+  const [kdfError, setKdfError] = useState<string | null>(null);
+
+  // Guided Browser Integration state
+  const [browserInfo, setBrowserInfo] = useState<BrowserIntegrationInfo | null>(null);
+  const [selectedBrowser, setSelectedBrowser] = useState<'chrome' | 'edge' | 'brave' | 'firefox'>('chrome');
+  const [extensionIdInput, setExtensionIdInput] = useState('');
+  const [extPathCopied, setExtPathCopied] = useState(false);
 
   // Rotate Password state
   const [newPass, setNewPass] = useState('');
@@ -102,7 +134,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       theme,
       auto_lock_minutes: autoLockMinutes,
       clipboard_clear_seconds: clipboardSeconds,
+      screen_capture_protection: screenCaptureProtection,
+      minimize_to_tray: minimizeToTray,
+      quick_search_shortcut: quickShortcut,
     });
+    await ipc.setScreenCaptureProtection(screenCaptureProtection);
     setSavedStatus(true);
     setTimeout(() => setSavedStatus(false), 2000);
   };
@@ -121,7 +157,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setConfirmPass('');
       setTimeout(() => setRotateSuccess(false), 3000);
     } catch (err: unknown) {
-      setRotateError(String(err));
+      setRotateError(humanizeError(err));
     }
   };
 
@@ -131,7 +167,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const generated = await onGenerateShamir(threshold, totalShards);
       setShards(generated);
     } catch (err: unknown) {
-      setShamirError(String(err));
+      setShamirError(humanizeError(err));
     }
   };
 
@@ -186,7 +222,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           const rep = await ipc.importDataFile(importFormat, selected);
           setImportReport(rep);
         } catch (err: unknown) {
-          setImportError(String(err));
+          setImportError(humanizeError(err));
         } finally {
           setImportLoading(false);
         }
@@ -205,7 +241,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setBioPass('');
       setTimeout(() => setBioSuccess(false), 3000);
     } catch (err: unknown) {
-      setBioError(String(err));
+      setBioError(humanizeError(err));
     }
   };
 
@@ -247,6 +283,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 setActiveTab(t);
                 if (t === 'browsers') {
                   ipc.getPairedClients().then(setPairedClients).catch(() => {});
+                  ipc.getBrowserIntegrationInfo().then(setBrowserInfo).catch(() => {});
                 } else if (t === 'ssh') {
                   ipc.getSshAgentStatus().then(setSshStatus).catch(() => {});
                 }
@@ -326,6 +363,78 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <option value={30}>30 seconds</option>
                   <option value={60}>60 seconds</option>
                 </select>
+              </div>
+
+              <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', cursor: 'pointer' }}>
+                <div>
+                  <div style={{ fontSize: '12px', fontWeight: 500 }}>Anti-Screen-Capture Protection</div>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                    Blocks screen recorders and screen-sharing from capturing ARCA windows.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={screenCaptureProtection}
+                  onChange={(e) => setScreenCaptureProtection(e.target.checked)}
+                />
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', cursor: 'pointer' }}>
+                <div>
+                  <div style={{ fontSize: '12px', fontWeight: 500 }}>Minimize to System Tray on Close</div>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                    Keeps Quick Search, Browser Bridge, and SSH Agent alive until locked or quit.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={minimizeToTray}
+                  onChange={(e) => setMinimizeToTray(e.target.checked)}
+                />
+              </label>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <label style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Global Quick-Search Hotkey</label>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <input
+                    type="text"
+                    value={quickShortcut}
+                    onChange={(e) => setQuickShortcut(e.target.value)}
+                    placeholder="Ctrl+Shift+Space"
+                    style={{
+                      flex: 1,
+                      padding: '8px',
+                      borderRadius: 'var(--radius-sm)',
+                      border: '1px solid var(--border-subtle)',
+                      background: 'var(--bg-list)',
+                      fontSize: '12px',
+                      fontFamily: 'var(--font-mono)',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setShortcutMsg(null);
+                      try {
+                        await ipc.updateQuickSearchShortcut(quickShortcut);
+                        setShortcutMsg('Hotkey updated');
+                      } catch (err: unknown) {
+                        setShortcutMsg(humanizeError(err));
+                      }
+                    }}
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: 'var(--radius-sm)',
+                      border: '1px solid var(--border-subtle)',
+                      background: 'var(--bg-list)',
+                      fontSize: '11px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Apply
+                  </button>
+                </div>
+                {shortcutMsg && <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{shortcutMsg}</span>}
               </div>
 
               <button
@@ -477,6 +586,153 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 </form>
               )}
+
+              {/* Adaptive Argon2id Hardware Benchmark & KDF Upgrade */}
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px',
+                  borderTop: '1px solid var(--border-subtle)',
+                  paddingTop: '16px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <div style={{ fontSize: '12px', fontWeight: 600 }}>Argon2id Hardware Benchmark &amp; KDF Upgrade</div>
+                    <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                      Measure 64–512 MiB unlock speed on this CPU (300–600 ms interactive target).
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={kdfBenchLoading}
+                    onClick={async () => {
+                      setKdfBenchLoading(true);
+                      setKdfError(null);
+                      setKdfMsg(null);
+                      try {
+                        const res = await ipc.benchmarkKdf();
+                        setKdfResults(res);
+                      } catch (err: unknown) {
+                        setKdfError(humanizeError(err));
+                      } finally {
+                        setKdfBenchLoading(false);
+                      }
+                    }}
+                    style={{
+                      padding: '6px 10px',
+                      borderRadius: 'var(--radius-sm)',
+                      border: '1px solid var(--border-subtle)',
+                      background: 'var(--bg-list)',
+                      fontSize: '11px',
+                      cursor: kdfBenchLoading ? 'wait' : 'pointer',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {kdfBenchLoading ? 'Benchmarking...' : 'Benchmark CPU'}
+                  </button>
+                </div>
+
+                {kdfError && (
+                  <div style={{ padding: '8px', background: 'rgba(220,38,38,0.1)', color: 'var(--status-danger)', fontSize: '11px', borderRadius: 'var(--radius-sm)' }}>
+                    {kdfError}
+                  </div>
+                )}
+                {kdfMsg && (
+                  <div style={{ padding: '8px', background: 'rgba(21,128,61,0.1)', color: 'var(--status-success)', fontSize: '11px', borderRadius: 'var(--radius-sm)' }}>
+                    {kdfMsg}
+                  </div>
+                )}
+
+                {kdfResults.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <input
+                      type="password"
+                      placeholder="Current Master Passphrase (required to re-authenticate header)"
+                      value={kdfCurrentPass}
+                      onChange={(e) => setKdfCurrentPass(e.target.value)}
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: 'var(--radius-sm)',
+                        border: '1px solid var(--border-subtle)',
+                        background: 'var(--bg-list)',
+                        fontSize: '12px',
+                      }}
+                    />
+
+                    <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '11px', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={kdfDualConfirm}
+                        onChange={(e) => setKdfDualConfirm(e.target.checked)}
+                        style={{ marginTop: '2px' }}
+                      />
+                      <span>
+                        Upgrading KDF parameters updates the global container header; if this vault contains a hidden/duress slot, export or re-provision it after upgrading.
+                      </span>
+                    </label>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      {kdfResults.map((r) => (
+                        <div
+                          key={r.memory_kib}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            padding: '8px 10px',
+                            borderRadius: 'var(--radius-sm)',
+                            border: '1px solid var(--border-subtle)',
+                            background: 'var(--bg-list)',
+                            fontSize: '11px',
+                          }}
+                        >
+                          <div>
+                            <strong>{r.memory_kib / 1024} MiB</strong> (t={r.iterations}, p={r.parallelism}) —{' '}
+                            <span className="font-mono">{r.duration_ms} ms</span>
+                            {r.recommended && (
+                              <span style={{ marginLeft: '8px', color: 'var(--status-success)', fontWeight: 600 }}>
+                                Recommended
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setKdfError(null);
+                              setKdfMsg(null);
+                              try {
+                                await ipc.upgradeKdfParams({
+                                  currentPassword: kdfCurrentPass,
+                                  memoryKib: r.memory_kib,
+                                  iterations: r.iterations,
+                                  parallelism: r.parallelism,
+                                  confirmDualVaultRisk: kdfDualConfirm,
+                                });
+                                setKdfMsg(`Vault KDF upgraded to ${r.memory_kib / 1024} MiB!`);
+                                setKdfCurrentPass('');
+                              } catch (err: unknown) {
+                                setKdfError(humanizeError(err));
+                              }
+                            }}
+                            style={{
+                              padding: '4px 10px',
+                              borderRadius: 'var(--radius-sm)',
+                              background: 'var(--accent)',
+                              color: 'var(--accent-fg)',
+                              fontSize: '11px',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Apply
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -693,7 +949,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     const rep = await ipc.mergeVault(otherVaultPath, otherVaultPass || undefined, otherKeyfilePath || undefined);
                     setMergeReport(rep);
                   } catch (err: unknown) {
-                    setMergeError(String(err));
+                    setMergeError(humanizeError(err));
                   } finally {
                     setMergeLoading(false);
                   }
@@ -768,7 +1024,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       setP2pResult(res);
                       setP2pTicket('');
                     } catch (err: unknown) {
-                      setP2pError(String(err));
+                      setP2pError(humanizeError(err));
                     } finally {
                       setP2pLoading(false);
                     }
@@ -885,7 +1141,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     setImportReport(rep);
                     setImportContent('');
                   } catch (err: unknown) {
-                    setImportError(String(err));
+                    setImportError(humanizeError(err));
                   } finally {
                     setImportLoading(false);
                   }
@@ -962,7 +1218,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             setSshStatus(status);
                           }
                         } catch (err: unknown) {
-                          setSshError(String(err));
+                          setSshError(humanizeError(err));
                         } finally {
                           setSshLoading(false);
                         }
@@ -1032,17 +1288,206 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {activeTab === 'browsers' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-              <div>
-                <h3 style={{ fontSize: '13px', fontWeight: 600, margin: '0 0 6px 0' }}>Paired Extensions</h3>
-                <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: '0 0 12px 0', lineHeight: 1.4 }}>
-                  Browser extensions with approved end-to-end encrypted sessions (X25519 + XChaCha20-Poly1305).
-                </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              {/* Step 1: Load Unpacked Extension */}
+              <div
+                style={{
+                  padding: '12px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: '1px solid var(--border-subtle)',
+                  background: 'var(--bg-list)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px',
+                }}
+              >
+                <div style={{ fontSize: '12px', fontWeight: 600 }}>
+                  Step 1 — Load Unpacked Extension
+                </div>
+                <div style={{ fontSize: '11px', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                  Open <code className="font-mono">chrome://extensions</code> (or <code className="font-mono">edge://extensions</code>), enable Developer Mode, click <strong>Load unpacked</strong>, and select:
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <code
+                    className="font-mono"
+                    style={{
+                      flex: 1,
+                      padding: '6px 8px',
+                      borderRadius: 'var(--radius-sm)',
+                      background: 'var(--bg-canvas)',
+                      border: '1px solid var(--border-subtle)',
+                      fontSize: '10px',
+                      overflowX: 'auto',
+                    }}
+                  >
+                    {browserInfo?.extension_dir || './browser-extension'}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(browserInfo?.extension_dir || './browser-extension');
+                      setExtPathCopied(true);
+                      setTimeout(() => setExtPathCopied(false), 2000);
+                    }}
+                    style={{
+                      padding: '6px 10px',
+                      borderRadius: 'var(--radius-sm)',
+                      border: '1px solid var(--border-subtle)',
+                      background: 'var(--bg-canvas)',
+                      fontSize: '11px',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {extPathCopied ? 'Copied' : 'Copy Path'}
+                  </button>
+                </div>
+              </div>
 
+              {/* Step 2: Register Native Messaging Host */}
+              <div
+                style={{
+                  padding: '12px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: '1px solid var(--border-subtle)',
+                  background: 'var(--bg-list)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ fontSize: '12px', fontWeight: 600 }}>
+                    Step 2 — Connect Browser Native Host
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px' }}>
+                    <span
+                      style={{
+                        width: '8px',
+                        height: '8px',
+                        borderRadius: '50%',
+                        background: browserInfo?.manifest_status[selectedBrowser]
+                          ? 'var(--status-success)'
+                          : 'var(--text-muted)',
+                      }}
+                    />
+                    <span>
+                      {browserInfo?.manifest_status[selectedBrowser] ? 'Connected' : 'Not registered'}
+                    </span>
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr', gap: '8px' }}>
+                  <select
+                    value={selectedBrowser}
+                    onChange={(e) =>
+                      setSelectedBrowser(e.target.value as 'chrome' | 'edge' | 'brave' | 'firefox')
+                    }
+                    style={{
+                      padding: '8px',
+                      borderRadius: 'var(--radius-sm)',
+                      border: '1px solid var(--border-subtle)',
+                      background: 'var(--bg-canvas)',
+                      fontSize: '12px',
+                    }}
+                  >
+                    <option value="chrome">Chrome</option>
+                    <option value="edge">Edge</option>
+                    <option value="brave">Brave</option>
+                    <option value="firefox">Firefox</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={extensionIdInput}
+                    onChange={(e) => setExtensionIdInput(e.target.value)}
+                    placeholder="Extension ID (optional; leave blank for dev wildcard)"
+                    style={{
+                      padding: '8px',
+                      borderRadius: 'var(--radius-sm)',
+                      border: '1px solid var(--border-subtle)',
+                      background: 'var(--bg-canvas)',
+                      fontSize: '11px',
+                      fontFamily: 'var(--font-mono)',
+                    }}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await ipc.installNativeManifest(
+                          selectedBrowser,
+                          extensionIdInput.trim() || undefined,
+                        );
+                        setManifestMsg(`Connected Native Host for ${selectedBrowser.toUpperCase()}.`);
+                        ipc.getBrowserIntegrationInfo().then(setBrowserInfo).catch(() => {});
+                      } catch (err: unknown) {
+                        setManifestMsg(humanizeError(err));
+                      }
+                    }}
+                    style={{
+                      flex: 1,
+                      padding: '8px 12px',
+                      background: 'var(--accent)',
+                      color: 'var(--accent-fg)',
+                      borderRadius: 'var(--radius-sm)',
+                      fontSize: '12px',
+                      fontWeight: 500,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Connect {selectedBrowser.toUpperCase()}
+                  </button>
+                  {browserInfo?.manifest_status[selectedBrowser] && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await ipc.uninstallNativeManifest(selectedBrowser);
+                          setManifestMsg(`Disconnected ${selectedBrowser.toUpperCase()}.`);
+                          ipc.getBrowserIntegrationInfo().then(setBrowserInfo).catch(() => {});
+                        } catch (err: unknown) {
+                          setManifestMsg(humanizeError(err));
+                        }
+                      }}
+                      style={{
+                        padding: '8px 12px',
+                        border: '1px solid var(--border-subtle)',
+                        background: 'var(--bg-canvas)',
+                        borderRadius: 'var(--radius-sm)',
+                        fontSize: '12px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Disconnect
+                    </button>
+                  )}
+                </div>
+
+                {manifestMsg && (
+                  <div
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: 'var(--radius-sm)',
+                      background: 'var(--bg-hover)',
+                      fontSize: '11px',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    {manifestMsg}
+                  </div>
+                )}
+              </div>
+
+              {/* Paired Extensions List */}
+              <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: '14px' }}>
+                <h3 style={{ fontSize: '13px', fontWeight: 600, margin: '0 0 6px 0' }}>Paired Extensions</h3>
                 {pairedClients.length === 0 ? (
                   <div
                     style={{
-                      padding: '16px',
+                      padding: '14px',
                       background: 'var(--bg-list)',
                       borderRadius: 'var(--radius-sm)',
                       border: '1px solid var(--border-subtle)',
@@ -1102,60 +1547,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </button>
                       </div>
                     ))}
-                  </div>
-                )}
-              </div>
-
-              <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: '16px' }}>
-                <h3 style={{ fontSize: '13px', fontWeight: 600, margin: '0 0 6px 0' }}>Native Host Registration</h3>
-                <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: '0 0 12px 0', lineHeight: 1.4 }}>
-                  Install the user-level native messaging manifest into your browser registry so the extension can discover ARCA without running an HTTP server.
-                </p>
-
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '8px' }}>
-                  {(['chrome', 'edge', 'brave', 'firefox'] as const).map((b) => (
-                    <button
-                      key={b}
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await ipc.installNativeManifest(b);
-                          setManifestMsg(`Registered manifest for ${b.toUpperCase()}`);
-                          setTimeout(() => setManifestMsg(null), 3500);
-                        } catch (err: unknown) {
-                          setManifestMsg(`Error: ${String(err)}`);
-                        }
-                      }}
-                      style={{
-                        padding: '8px 12px',
-                        background: 'var(--bg-list)',
-                        border: '1px solid var(--border-subtle)',
-                        borderRadius: 'var(--radius-sm)',
-                        fontSize: '12px',
-                        fontWeight: 500,
-                        cursor: 'pointer',
-                        textAlign: 'center',
-                        textTransform: 'capitalize',
-                      }}
-                    >
-                      Register {b}
-                    </button>
-                  ))}
-                </div>
-
-                {manifestMsg && (
-                  <div
-                    style={{
-                      marginTop: '10px',
-                      padding: '8px 12px',
-                      borderRadius: 'var(--radius-sm)',
-                      background: 'var(--bg-hover)',
-                      fontSize: '11px',
-                      color: 'var(--text-primary)',
-                      fontFamily: 'var(--font-mono)',
-                    }}
-                  >
-                    {manifestMsg}
                   </div>
                 )}
               </div>

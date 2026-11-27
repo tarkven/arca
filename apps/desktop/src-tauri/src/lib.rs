@@ -13,23 +13,120 @@ mod tests;
 use commands::*;
 use state::AppState;
 use std::sync::Arc;
-use tauri::Manager;
+use tauri::{
+    menu::{MenuBuilder, MenuItemBuilder},
+    tray::TrayIconBuilder,
+    Emitter, Manager, WindowEvent,
+};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+fn toggle_quick_search_window(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("quick-search") {
+        if win.is_visible().unwrap_or(false) {
+            let _ = win.hide();
+        } else {
+            let _ = win.center();
+            let _ = win.show();
+            let _ = win.set_focus();
+            let _ = win.emit("arca://quick-search-opened", ());
+        }
+    }
+}
 
 /// Initializes and launches the Tauri desktop application.
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        toggle_quick_search_window(app);
+                    }
+                })
+                .build(),
+        )
         .manage(AppState::new())
         .setup(|app| {
             let state = app.state::<AppState>().inner().clone();
             let settings = load_settings_from_disk(&state.settings_path);
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_content_protected(settings.screen_capture_protection);
+
+            for label in ["main", "quick-search"] {
+                if let Some(window) = app.get_webview_window(label) {
+                    let _ = window.set_content_protected(settings.screen_capture_protection);
+                }
             }
+
+            // Register global Quick Search shortcut gracefully (do not crash if another app owns it)
+            let _ = app
+                .global_shortcut()
+                .register(settings.quick_search_shortcut.as_str());
+
+            // Build System Tray
+            let open_item = MenuItemBuilder::with_id("open", "Open ARCA").build(app)?;
+            let quick_item = MenuItemBuilder::with_id(
+                "quick_search",
+                format!("Quick Search ({})", settings.quick_search_shortcut),
+            )
+            .build(app)?;
+            let lock_item = MenuItemBuilder::with_id("lock", "Lock Now").build(app)?;
+            let quit_item = MenuItemBuilder::with_id("quit", "Quit ARCA").build(app)?;
+
+            let tray_menu = MenuBuilder::new(app)
+                .items(&[&open_item, &quick_item, &lock_item, &quit_item])
+                .build()?;
+
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&tray_menu)
+                .tooltip("ARCA Vault")
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "open" => {
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.show();
+                            let _ = win.unminimize();
+                            let _ = win.set_focus();
+                        }
+                    }
+                    "quick_search" => {
+                        toggle_quick_search_window(app);
+                    }
+                    "lock" => {
+                        let st = app.state::<AppState>();
+                        st.lock();
+                        let _ = app.emit("arca://vault-locked", ());
+                    }
+                    "quit" => {
+                        let st = app.state::<AppState>();
+                        st.lock();
+                        let _ = app.emit("arca://vault-locked", ());
+                        app.exit(0);
+                    }
+                    _ => {}
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            let _ = tray_builder.build(app)?;
+
             let shared_state = Arc::new(state);
             ipc_server::start_ipc_server(app.handle().clone(), Arc::clone(&shared_state));
             session_lock::start_session_lock_monitor(app.handle().clone(), shared_state);
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    let st = window.app_handle().state::<AppState>();
+                    let settings = load_settings_from_disk(&st.settings_path);
+                    if settings.minimize_to_tray {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    } else {
+                        st.lock();
+                    }
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             check_vault_status,
@@ -73,6 +170,11 @@ pub fn run() {
             set_screen_capture_protection,
             benchmark_kdf,
             upgrade_kdf_params,
+            check_password_strength,
+            get_browser_integration_info,
+            hide_quick_search,
+            focus_main_window,
+            update_quick_search_shortcut,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ARCA desktop application");

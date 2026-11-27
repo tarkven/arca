@@ -176,6 +176,26 @@ fn run() -> Result<()> {
         Commands::Benchmark => {
             commands::handle_benchmark()?;
         }
+        Commands::Doctor { verify } => {
+            commands::handle_doctor(
+                &vault_path,
+                verify,
+                cli.password_stdin,
+                cli.keyfile.as_ref(),
+            )?;
+        }
+        Commands::Completions { shell } => {
+            use args::CompletionShell;
+            use clap::CommandFactory;
+            let mut cmd = Cli::command();
+            let target = match shell {
+                CompletionShell::PowerShell => clap_complete::Shell::PowerShell,
+                CompletionShell::Bash => clap_complete::Shell::Bash,
+                CompletionShell::Zsh => clap_complete::Shell::Zsh,
+                CompletionShell::Fish => clap_complete::Shell::Fish,
+            };
+            clap_complete::generate(target, &mut cmd, "arca", &mut std::io::stdout());
+        }
         Commands::NativeHost(cmd) => match cmd {
             args::NativeHostCommands::Install {
                 browser,

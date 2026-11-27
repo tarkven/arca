@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
-import { open, save } from '@tauri-apps/plugin-dialog';
+import React, { useEffect, useState } from 'react';
+import { open } from '@tauri-apps/plugin-dialog';
 import { Eye, EyeOff, Fingerprint, Folder, Lock, Shield } from './Icon';
+import { OnboardingWizard } from './OnboardingWizard';
+import { humanizeError } from '../lib/errors';
 import type { VaultInfo } from '../types';
 
 interface LockScreenProps {
@@ -18,30 +20,39 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   biometricAvailable,
   onBiometricUnlock,
   onUnlock,
-  onCreate,
 }) => {
-  const [isCreating, setIsCreating] = useState(false);
+  const [showWizard, setShowWizard] = useState(!lastVaultPath);
   const [vaultPath, setVaultPath] = useState(lastVaultPath || './vault.vlt');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showKeyfile, setShowKeyfile] = useState(false);
   const [keyfilePath, setKeyfilePath] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (lastVaultPath) {
+      setVaultPath(lastVaultPath);
+      setShowWizard(false);
+    }
+  }, [lastVaultPath]);
+
+  if (showWizard) {
+    return (
+      <OnboardingWizard
+        onComplete={onUnlockSuccess}
+        onCancelToUnlock={() => setShowWizard(false)}
+      />
+    );
+  }
+
   const handleBrowseVault = async () => {
     try {
-      const selected = isCreating
-        ? await save({
-            filters: [{ name: 'ARCA Vault', extensions: ['vlt'] }],
-            defaultPath: 'vault.vlt',
-          })
-        : await open({
-            multiple: false,
-            directory: false,
-            filters: [{ name: 'ARCA Vault', extensions: ['vlt'] }],
-          });
+      const selected = await open({
+        multiple: false,
+        directory: false,
+        filters: [{ name: 'ARCA Vault', extensions: ['vlt'] }],
+      });
       if (selected && typeof selected === 'string') {
         setVaultPath(selected);
       }
@@ -77,21 +88,14 @@ export const LockScreen: React.FC<LockScreenProps> = ({
       return;
     }
 
-    if (isCreating && password !== confirmPassword) {
-      setError('Passphrases do not match');
-      return;
-    }
-
     setLoading(true);
     try {
       const kf = showKeyfile && keyfilePath.trim() ? keyfilePath.trim() : undefined;
       const pass = password.length > 0 ? password : undefined;
-      const info = isCreating
-        ? await onCreate(vaultPath.trim(), pass, kf)
-        : await onUnlock(vaultPath.trim(), pass, kf);
+      const info = await onUnlock(vaultPath.trim(), pass, kf);
       onUnlockSuccess(info);
     } catch (err: unknown) {
-      setError(String(err));
+      setError(humanizeError(err));
     } finally {
       setLoading(false);
     }
@@ -108,7 +112,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
       const info = await onBiometricUnlock(vaultPath.trim());
       onUnlockSuccess(info);
     } catch (err: unknown) {
-      setError(String(err));
+      setError(humanizeError(err));
     } finally {
       setLoading(false);
     }
@@ -281,42 +285,6 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             </div>
           </div>
 
-          {/* Confirm Passphrase when creating */}
-          {isCreating && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                Confirm Passphrase
-              </label>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  border: '1px solid var(--border-subtle)',
-                  borderRadius: 'var(--radius-sm)',
-                  padding: '0 10px',
-                  background: 'var(--bg-list)',
-                }}
-              >
-                <Lock size={14} color="var(--text-muted)" style={{ marginRight: '8px' }} />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Repeat Passphrase"
-                  style={{
-                    width: '100%',
-                    padding: '8px 0',
-                    background: 'transparent',
-                    border: 'none',
-                    fontSize: '13px',
-                    outline: 'none',
-                    letterSpacing: showPassword ? 'normal' : '0.12em',
-                  }}
-                />
-              </div>
-            </div>
-          )}
-
           {/* Keyfile toggle */}
           <div>
             <button
@@ -398,11 +366,11 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             }}
           >
             <Lock size={14} />
-            {loading ? 'Deriving Argon2id...' : isCreating ? 'Create Container' : 'Unlock Vault'}
+            {loading ? 'Deriving Argon2id...' : 'Unlock Vault'}
           </button>
 
           {/* Biometric unlock option if available */}
-          {!isCreating && biometricAvailable && (
+          {biometricAvailable && (
             <button
               type="button"
               onClick={handleBiometric}
@@ -425,20 +393,20 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             </button>
           )}
 
-          {/* Toggle between unlock and create */}
+          {/* Launch 60-Second Onboarding Wizard */}
           <div style={{ textAlign: 'center', marginTop: '4px' }}>
             <button
               type="button"
               onClick={() => {
-                setIsCreating(!isCreating);
                 setError(null);
+                setShowWizard(true);
               }}
               style={{
                 fontSize: '12px',
                 color: 'var(--text-muted)',
               }}
             >
-              {isCreating ? '← Back to unlock existing vault' : 'Need a new vault? Create new .vlt container'}
+              Need a new vault? Launch 60-second setup wizard
             </button>
           </div>
         </form>

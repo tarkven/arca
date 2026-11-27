@@ -145,6 +145,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_quick_search_shortcut() -> String {
+    "Ctrl+Shift+Space".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub theme: String,
@@ -155,6 +159,10 @@ pub struct AppSettings {
     pub paired_clients: Vec<vault_core::pairing::PairedClientRecord>,
     #[serde(default = "default_true")]
     pub screen_capture_protection: bool,
+    #[serde(default = "default_true")]
+    pub minimize_to_tray: bool,
+    #[serde(default = "default_quick_search_shortcut")]
+    pub quick_search_shortcut: String,
 }
 
 impl Default for AppSettings {
@@ -166,6 +174,8 @@ impl Default for AppSettings {
             last_vault_path: None,
             paired_clients: Vec::new(),
             screen_capture_protection: true,
+            minimize_to_tray: true,
+            quick_search_shortcut: default_quick_search_shortcut(),
         }
     }
 }
@@ -326,6 +336,9 @@ pub fn create_vault(
     vault_path: String,
     password: Option<String>,
     keyfile_path: Option<String>,
+    dual: Option<bool>,
+    hidden_password: Option<String>,
+    generate_keyfile_path: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<VaultInfo, String> {
     let path = PathBuf::from(&vault_path);
@@ -333,7 +346,22 @@ pub fn create_vault(
         return Err(format!("File already exists at: {vault_path}"));
     }
 
-    let keyfile_bytes = if let Some(kf) = keyfile_path {
+    let keyfile_bytes = if let Some(gen_kf_path) = generate_keyfile_path {
+        if !gen_kf_path.trim().is_empty() {
+            use rand_core::{OsRng, RngCore};
+            let mut kf_buf = [0u8; 64];
+            OsRng.fill_bytes(&mut kf_buf);
+            let kf_target = PathBuf::from(gen_kf_path.trim());
+            if let Some(parent) = kf_target.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            fs::write(&kf_target, kf_buf)
+                .map_err(|e| format!("Failed to write generated keyfile: {e}"))?;
+            Some(kf_buf.to_vec())
+        } else {
+            None
+        }
+    } else if let Some(kf) = keyfile_path {
         if !kf.trim().is_empty() {
             Some(fs::read(&kf).map_err(|e| format!("Failed to read keyfile: {e}"))?)
         } else {
@@ -350,13 +378,35 @@ pub fn create_vault(
         .map_err(|e| format!("Serialization error: {e}"))?;
 
     let kdf_params = vault_crypto::kdf::KdfParams::default();
-    let container_bytes = VaultContainer::create_single(
-        pass_str.as_bytes(),
-        keyfile_bytes.as_deref(),
-        &initial_plaintext,
-        &kdf_params,
-    )
-    .map_err(|e| format!("Failed to create vault container: {e}"))?;
+    let container_bytes = if dual.unwrap_or(false) {
+        let hidden_pass = hidden_password.unwrap_or_default();
+        if hidden_pass.trim().is_empty() {
+            return Err("Hidden vault passphrase cannot be empty".to_string());
+        }
+        if hidden_pass == pass_str {
+            return Err("Hidden vault passphrase must differ from primary passphrase".to_string());
+        }
+        VaultContainer::create_dual(
+            pass_str.as_bytes(),
+            keyfile_bytes.as_deref(),
+            65_536,
+            &initial_plaintext,
+            hidden_pass.as_bytes(),
+            None,
+            65_536,
+            &initial_plaintext,
+            &kdf_params,
+        )
+        .map_err(|e| format!("Failed to create dual vault container: {e}"))?
+    } else {
+        VaultContainer::create_single(
+            pass_str.as_bytes(),
+            keyfile_bytes.as_deref(),
+            &initial_plaintext,
+            &kdf_params,
+        )
+        .map_err(|e| format!("Failed to create vault container: {e}"))?
+    };
 
     vault_format::atomic_write_vault(&path, &container_bytes)
         .map_err(|e| format!("Failed to write vault container: {e}"))?;
@@ -1061,13 +1111,115 @@ pub fn set_screen_capture_protection(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     use tauri::Manager;
-    if let Some(window) = app.get_webview_window("main") {
-        window
-            .set_content_protected(enabled)
-            .map_err(|e| format!("Failed to update screen capture protection: {e}"))?;
+    for label in ["main", "quick-search"] {
+        if let Some(window) = app.get_webview_window(label) {
+            window
+                .set_content_protected(enabled)
+                .map_err(|e| format!("Failed to update screen capture protection: {e}"))?;
+        }
     }
     let mut settings = load_settings_from_disk(&state.settings_path);
     settings.screen_capture_protection = enabled;
+    let json = serde_json::to_string_pretty(&settings)
+        .map_err(|e| format!("Failed to serialize settings: {e}"))?;
+    fs::write(&state.settings_path, json).map_err(|e| format!("Failed to save settings: {e}"))?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasswordStrengthResult {
+    pub score: u8,
+    pub crack_time_display: String,
+    pub feedback: String,
+}
+
+#[tauri::command]
+pub fn check_password_strength(password: String) -> PasswordStrengthResult {
+    let res = vault_core::evaluate_password_strength(&password, &["arca"]);
+    PasswordStrengthResult {
+        score: res.score,
+        crack_time_display: res.crack_time_display,
+        feedback: res.feedback,
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrowserIntegrationInfo {
+    pub extension_dir: String,
+    pub manifest_status: HashMap<String, bool>,
+}
+
+#[tauri::command]
+pub fn get_browser_integration_info() -> BrowserIntegrationInfo {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."));
+    let portable_ext = exe_dir.join("browser-extension");
+    let extension_dir = if portable_ext.exists() {
+        portable_ext.to_string_lossy().to_string()
+    } else {
+        exe_dir
+            .join("apps")
+            .join("browser-ext")
+            .join("dist")
+            .to_string_lossy()
+            .to_string()
+    };
+
+    let mut manifest_status = HashMap::new();
+    for browser in ["chrome", "edge", "brave", "firefox"] {
+        let installed = vault_nmh::manifest::get_manifest_storage_path(browser)
+            .map(|p| p.exists())
+            .unwrap_or(false);
+        manifest_status.insert(browser.to_string(), installed);
+    }
+
+    BrowserIntegrationInfo {
+        extension_dir,
+        manifest_status,
+    }
+}
+
+#[tauri::command]
+pub fn hide_quick_search(app: tauri::AppHandle) {
+    use tauri::Manager;
+    if let Some(win) = app.get_webview_window("quick-search") {
+        let _ = win.hide();
+    }
+}
+
+#[tauri::command]
+pub fn focus_main_window(app: tauri::AppHandle) {
+    use tauri::Manager;
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+    }
+}
+
+#[tauri::command]
+pub fn update_quick_search_shortcut(
+    shortcut: String,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+
+    let old_settings = load_settings_from_disk(&state.settings_path);
+    let trimmed = shortcut.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Shortcut cannot be empty".to_string());
+    }
+
+    let gs = app.global_shortcut();
+    let _ = gs.unregister(old_settings.quick_search_shortcut.as_str());
+    gs.register(trimmed.as_str())
+        .map_err(|e| format!("Failed to register global shortcut '{trimmed}': {e}"))?;
+
+    let mut settings = old_settings;
+    settings.quick_search_shortcut = trimmed;
     let json = serde_json::to_string_pretty(&settings)
         .map_err(|e| format!("Failed to serialize settings: {e}"))?;
     fs::write(&state.settings_path, json).map_err(|e| format!("Failed to save settings: {e}"))?;
@@ -1106,8 +1258,14 @@ pub fn upgrade_kdf_params(
     memory_kib: u32,
     iterations: u32,
     parallelism: u32,
+    confirm_dual_vault_risk: bool,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    if !confirm_dual_vault_risk {
+        return Err(
+            "Please acknowledge the dual-vault KDF upgrade notice before proceeding.".to_string(),
+        );
+    }
     let mut guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
     let session = match guard.as_mut() {
         Some(s) if !s.is_expired() => {

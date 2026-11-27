@@ -18,8 +18,8 @@ pub mod totp;
 pub use domain::{match_login_domain, parse_url_domain, MatchOutcome, ParsedDomain};
 pub use error::CoreError;
 pub use generator::{
-    estimate_entropy_bits, generate_ed25519_ssh_key, generate_passphrase, generate_password,
-    GeneratedSshKey, PasswordOptions,
+    estimate_entropy_bits, evaluate_password_strength, generate_ed25519_ssh_key,
+    generate_passphrase, generate_password, GeneratedSshKey, PasswordOptions, PasswordStrength,
 };
 pub use import::{import_bitwarden_json, import_chrome_csv, import_generic_csv, ImportReport};
 pub use model::{

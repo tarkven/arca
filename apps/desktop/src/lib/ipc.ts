@@ -1,15 +1,18 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
   AppSettings,
+  BrowserIntegrationInfo,
   CopyResult,
   ImportReport,
   ItemDetail,
   ItemSummary,
+  KdfBenchmarkItem,
   MergeReport,
   P2pPullResult,
   PairedClient,
   PassphraseGenResult,
   PasswordGenResult,
+  PasswordStrengthResult,
   SshAgentStatus,
   SshKeyGenResult,
   TotpSnapshot,
@@ -21,8 +24,22 @@ export const ipc = {
   checkVaultStatus: (): Promise<boolean> => invoke('check_vault_status'),
   unlockVault: (vaultPath: string, password?: string, keyfilePath?: string): Promise<VaultInfo> =>
     invoke('unlock_vault', { vaultPath, password, keyfilePath }),
-  createVault: (vaultPath: string, password?: string, keyfilePath?: string): Promise<VaultInfo> =>
-    invoke('create_vault', { vaultPath, password, keyfilePath }),
+  createVault: (
+    vaultPath: string,
+    password?: string,
+    keyfilePath?: string,
+    dual?: boolean,
+    hiddenPassword?: string,
+    generateKeyfilePath?: string,
+  ): Promise<VaultInfo> =>
+    invoke('create_vault', {
+      vaultPath,
+      password,
+      keyfilePath,
+      dual,
+      hiddenPassword,
+      generateKeyfilePath,
+    }),
   lockVault: (): Promise<void> => invoke('lock_vault'),
 
   listItems: (filter?: string, query?: string): Promise<ItemSummary[]> =>
@@ -99,4 +116,23 @@ export const ipc = {
     invoke('import_data_file', { format, filePath }),
   pullP2pSync: (ticketStr: string): Promise<P2pPullResult> =>
     invoke('pull_p2p_sync', { ticketStr }),
+  setScreenCaptureProtection: (enabled: boolean): Promise<void> =>
+    invoke('set_screen_capture_protection', { enabled }),
+  benchmarkKdf: (): Promise<KdfBenchmarkItem[]> => invoke('benchmark_kdf'),
+  upgradeKdfParams: (req: {
+    currentPassword: string;
+    keyfilePath?: string;
+    memoryKib: number;
+    iterations: number;
+    parallelism: number;
+    confirmDualVaultRisk: boolean;
+  }): Promise<void> => invoke('upgrade_kdf_params', req),
+  checkPasswordStrength: (password: string): Promise<PasswordStrengthResult> =>
+    invoke('check_password_strength', { password }),
+  getBrowserIntegrationInfo: (): Promise<BrowserIntegrationInfo> =>
+    invoke('get_browser_integration_info'),
+  hideQuickSearch: (): Promise<void> => invoke('hide_quick_search'),
+  focusMainWindow: (): Promise<void> => invoke('focus_main_window'),
+  updateQuickSearchShortcut: (shortcut: string): Promise<void> =>
+    invoke('update_quick_search_shortcut', { shortcut }),
 };

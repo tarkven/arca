@@ -122,6 +122,28 @@ export interface AppSettings {
   clipboard_clear_seconds: number;
   last_vault_path?: string;
   paired_clients?: PairedClient[];
+  screen_capture_protection?: boolean;
+  minimize_to_tray?: boolean;
+  quick_search_shortcut?: string;
+}
+
+export interface KdfBenchmarkItem {
+  memory_kib: number;
+  iterations: number;
+  parallelism: number;
+  duration_ms: number;
+  recommended: boolean;
+}
+
+export interface PasswordStrengthResult {
+  score: number;
+  crack_time_display: string;
+  feedback: string;
+}
+
+export interface BrowserIntegrationInfo {
+  extension_dir: string;
+  manifest_status: Record<string, boolean>;
 }
 
 export interface UpsertItemRequest {

@@ -1326,5 +1326,152 @@ pub fn handle_benchmark() -> Result<()> {
     }
 
     println!("{table}");
+    println!(
+        "\n{}",
+        "Note: Upgrading KDF parameters updates the global container header; if a vault contains a hidden/duress slot, export or re-provision it after upgrading."
+            .dimmed()
+    );
+    Ok(())
+}
+
+/// Runs a local health & environment diagnostic check.
+pub fn handle_doctor(
+    vault_path: &Path,
+    verify: bool,
+    password_stdin: bool,
+    keyfile: Option<&PathBuf>,
+) -> Result<()> {
+    println!("{}", "ARCA Diagnostic Report".bold());
+    println!("────────────────────────────────────────────");
+
+    // 1. Vault container check
+    if vault_path.exists() {
+        let meta = fs::metadata(vault_path)?;
+        let size = meta.len();
+        let aligned = size >= 4096 && (size - 4096) % 65_536 == 0;
+        let bytes = fs::read(vault_path)?;
+        if bytes.len() >= vault_format::constants::HEADER_SIZE {
+            let mut hdr_bytes = [0u8; vault_format::constants::HEADER_SIZE];
+            hdr_bytes.copy_from_slice(&bytes[0..vault_format::constants::HEADER_SIZE]);
+            match vault_format::FileHeader::from_bytes(&hdr_bytes) {
+                Ok(hdr) => {
+                    println!(
+                        "{} Vault container: {} ({} bytes, 64 KiB aligned: {})",
+                        "✓".green().bold(),
+                        vault_path.display(),
+                        size,
+                        if aligned { "yes" } else { "no" }
+                    );
+                    println!(
+                        "  Format v{}, Argon2id (m={} MiB, t={}, p={})",
+                        hdr.version,
+                        hdr.kdf_memory_kib / 1024,
+                        hdr.kdf_iterations,
+                        hdr.kdf_parallelism
+                    );
+                    if verify {
+                        let (_, _, doc) =
+                            unlock_vault_session(vault_path, password_stdin, keyfile)?;
+                        println!(
+                            "  {} AEAD & CBOR verified ({} active items)",
+                            "✓".green().bold(),
+                            doc.active_items().count()
+                        );
+                    }
+                }
+                Err(e) => {
+                    println!("{} Vault header invalid: {e}", "✗".red().bold());
+                }
+            }
+        } else {
+            println!("{} Vault file truncated (< 128 bytes)", "✗".red().bold());
+        }
+    } else {
+        println!(
+            "{} Vault container: not found at {}",
+            "!".yellow().bold(),
+            vault_path.display()
+        );
+    }
+
+    // 2. Native Messaging Host manifests
+    let mut nmh_any = false;
+    for browser in ["chrome", "edge", "brave", "firefox"] {
+        let installed = vault_nmh::manifest::get_manifest_storage_path(browser)
+            .map(|p| p.exists())
+            .unwrap_or(false);
+        if installed {
+            nmh_any = true;
+            println!(
+                "{} Native Host ({}): registered",
+                "✓".green().bold(),
+                browser
+            );
+        }
+    }
+    if !nmh_any {
+        println!(
+            "{} Native Host: not registered (run `arca native-host install`)",
+            "–".dimmed()
+        );
+    }
+
+    // 3. SSH Agent pipe/socket reachability
+    #[cfg(windows)]
+    let ssh_sock = {
+        let user = std::env::var("USERNAME").unwrap_or_else(|_| "user".to_string());
+        let hash = blake3::hash(user.as_bytes()).to_hex()[..8].to_string();
+        format!(r"\\.\pipe\arca-ssh-agent-{hash}")
+    };
+    #[cfg(not(windows))]
+    let ssh_sock = {
+        let runtime_dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".to_string());
+        format!("{runtime_dir}/arca-ssh-agent.sock")
+    };
+    let ssh_reachable = {
+        #[cfg(windows)]
+        {
+            fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&ssh_sock)
+                .is_ok()
+        }
+        #[cfg(not(windows))]
+        {
+            std::os::unix::net::UnixStream::connect(&ssh_sock).is_ok()
+        }
+    };
+    println!(
+        "{} SSH Agent IPC ({}): {}",
+        if ssh_reachable {
+            "✓".green().bold()
+        } else {
+            "–".dimmed()
+        },
+        ssh_sock,
+        if ssh_reachable {
+            "listening"
+        } else {
+            "inactive (unlock desktop or run `arca ssh-agent`)"
+        }
+    );
+
+    // 4. Portable mode check
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."));
+    let portable_settings = exe_dir.join("arca.settings.json").exists();
+    println!(
+        "{} Portable mode: {} (zero cloud, zero telemetry)",
+        "✓".green().bold(),
+        if portable_settings {
+            "active (local arca.settings.json)"
+        } else {
+            "ready"
+        }
+    );
+
     Ok(())
 }

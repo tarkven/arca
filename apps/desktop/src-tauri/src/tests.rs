@@ -191,6 +191,8 @@ fn test_desktop_settings_persistence() {
         last_vault_path: Some("C:\\my_vault.vlt".to_string()),
         paired_clients: Vec::new(),
         screen_capture_protection: true,
+        minimize_to_tray: true,
+        quick_search_shortcut: "Ctrl+Shift+Space".to_string(),
     };
 
     let json = serde_json::to_string_pretty(&settings).expect("json");
@@ -227,6 +229,8 @@ fn test_desktop_paired_clients_persistence() {
         last_vault_path: None,
         paired_clients: vec![client.clone()],
         screen_capture_protection: true,
+        minimize_to_tray: false,
+        quick_search_shortcut: "Ctrl+Alt+K".to_string(),
     };
 
     let json = serde_json::to_string(&settings).expect("serialize");
@@ -254,4 +258,34 @@ fn test_native_messaging_manifest_generation() {
         vault_nmh::manifest::generate_manifest_json("firefox", dummy_path, "arca@arca-vault.local");
     assert!(firefox_manifest.contains("com.arca.vault"));
     assert!(firefox_manifest.contains("arca@arca-vault.local"));
+}
+
+#[test]
+fn test_kdf_upgrade_updates_header_and_unlocks() {
+    let dir = tempdir().expect("tempdir");
+    let vault_path = dir.path().join("kdf_upgrade.vlt");
+    let doc = VaultDocument::new();
+    let payload = doc.to_cbor().expect("cbor");
+    let initial_params = KdfParams::test_params();
+    let container_bytes =
+        VaultContainer::create_single(b"pass123", None, &payload, &initial_params).expect("create");
+    let unlocked = VaultContainer::unlock(&container_bytes, b"pass123", None).expect("unlock");
+
+    let upgraded_params = KdfParams {
+        iterations: 1,
+        memory_kib: 8_192,
+        parallelism: 1,
+    };
+    let (updated_bytes, _new_hdr) = VaultContainer::upgrade_kdf_params(
+        &container_bytes,
+        &unlocked,
+        b"pass123",
+        None,
+        &upgraded_params,
+    )
+    .expect("upgrade kdf");
+    vault_format::atomic_write_vault(&vault_path, &updated_bytes).expect("write");
+
+    let re_unlocked = VaultContainer::unlock(&updated_bytes, b"pass123", None).expect("re-unlock");
+    assert_eq!(re_unlocked.plaintext.as_slice(), payload.as_slice());
 }
