@@ -5,7 +5,6 @@
 
 use crate::state::AppState;
 use std::sync::Arc;
-use tauri::Emitter;
 
 /// Starts the background OS session-lock & suspend monitor.
 pub fn start_session_lock_monitor(app_handle: tauri::AppHandle, state: Arc<AppState>) {
@@ -26,6 +25,7 @@ pub fn start_session_lock_monitor(app_handle: tauri::AppHandle, state: Arc<AppSt
 fn run_windows_session_monitor(app_handle: tauri::AppHandle, state: Arc<AppState>) {
     use std::cell::RefCell;
     use std::os::windows::ffi::OsStrExt;
+    use tauri::Emitter;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::RemoteDesktop::{
