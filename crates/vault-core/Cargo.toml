@@ -30,15 +30,8 @@ ed25519-dalek = { workspace = true }
 x25519-dalek = { workspace = true }
 psl = { workspace = true }
 url = { workspace = true }
+regex-lite = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-
-[target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "0.59.0", features = [
-    "Win32_Foundation",
-    "Win32_Storage_FileSystem",
-    "Win32_System_Pipes",
-    "Win32_System_IO",
-    "Win32_Security",
-] }
+proptest = { workspace = true }

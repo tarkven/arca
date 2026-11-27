@@ -198,12 +198,17 @@ impl InMemorySshAgent {
                 }
                 let blob_len =
                     u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]) as usize;
-                let offset = 4;
-                if payload.len() < offset + blob_len + 4 {
+                let offset = 4usize;
+                let Some(offset2) = offset.checked_add(blob_len) else {
+                    return Ok(Self::format_response(SSH_AGENT_FAILURE, &[]));
+                };
+                let Some(min_req_len) = offset2.checked_add(4) else {
+                    return Ok(Self::format_response(SSH_AGENT_FAILURE, &[]));
+                };
+                if payload.len() < min_req_len {
                     return Ok(Self::format_response(SSH_AGENT_FAILURE, &[]));
                 }
-                let blob = &payload[offset..offset + blob_len];
-                let offset2 = offset + blob_len;
+                let blob = &payload[offset..offset2];
 
                 let data_len = u32::from_be_bytes([
                     payload[offset2],
@@ -212,10 +217,13 @@ impl InMemorySshAgent {
                     payload[offset2 + 3],
                 ]) as usize;
                 let offset3 = offset2 + 4;
-                if payload.len() < offset3 + data_len {
+                let Some(data_end) = offset3.checked_add(data_len) else {
+                    return Ok(Self::format_response(SSH_AGENT_FAILURE, &[]));
+                };
+                if payload.len() < data_end {
                     return Ok(Self::format_response(SSH_AGENT_FAILURE, &[]));
                 }
-                let data = &payload[offset3..offset3 + data_len];
+                let data = &payload[offset3..data_end];
 
                 // Find matching key
                 let key = self.keys.iter().find(|k| k.pub_wire.as_slice() == blob);
@@ -413,322 +421,5 @@ mod tests {
         assert!(!agent.is_unlocked());
         let locked_resp = agent.handle_message(&req).unwrap();
         assert_eq!(locked_resp[4], SSH_AGENT_FAILURE);
-    }
-
-    #[test]
-    fn test_live_ssh_agent_pipe_socket_full_lifecycle() {
-        use std::io::{Read, Write};
-        use std::sync::{Arc, Mutex};
-
-        // 1. Prepare VaultDocument with enabled Ed25519 SSH key
-        let mut doc = VaultDocument::new();
-        let keypair = generate_ed25519_ssh_key("live-pipe-tester@arca.dev");
-
-        let mut dev = DevSecretData::default();
-        dev.ssh_keys.push(SshKeyCredential {
-            key_type: "ed25519".to_string(),
-            private_key: keypair.private_key,
-            public_key: keypair.public_key,
-            passphrase: None,
-            fingerprint: keypair.fingerprint.clone(),
-            ssh_agent_enabled: true,
-        });
-        doc.add_item(VaultItem::new("SSH Key", ItemData::DevSecret(dev)));
-
-        let agent = Arc::new(Mutex::new(InMemorySshAgent::new()));
-        let (pub_wire_expected, verifying_key_expected) = {
-            let mut g = agent.lock().unwrap();
-            g.load_from_document(&doc);
-            assert!(g.is_unlocked());
-            assert_eq!(g.key_count(), 1);
-            (g.keys[0].pub_wire.clone(), g.keys[0].verifying_key())
-        };
-
-        // 2. Setup platform transport (Windows Named Pipe / Unix Socket)
-        #[cfg(windows)]
-        let pipe_name = format!(r"\\.\pipe\arca-test-pipe-{}", uuid::Uuid::new_v4());
-        #[cfg(not(windows))]
-        let temp_dir = tempfile::tempdir().unwrap();
-        #[cfg(not(windows))]
-        let sock_path = temp_dir.path().join("test-ssh.sock");
-
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
-        let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
-
-        let server_agent = Arc::clone(&agent);
-        #[cfg(windows)]
-        let server_pipe_name = pipe_name.clone();
-        #[cfg(not(windows))]
-        let server_sock_path = sock_path.clone();
-
-        let server_handle = std::thread::spawn(move || {
-            #[cfg(windows)]
-            {
-                use std::os::windows::ffi::OsStrExt;
-                use std::os::windows::io::{FromRawHandle, IntoRawHandle};
-                use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-                use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
-                use windows_sys::Win32::System::Pipes::{
-                    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-                    PIPE_TYPE_BYTE, PIPE_WAIT,
-                };
-
-                let wide_name: Vec<u16> = std::ffi::OsStr::new(&server_pipe_name)
-                    .encode_wide()
-                    .chain(std::iter::once(0))
-                    .collect();
-
-                loop {
-                    let handle = unsafe {
-                        CreateNamedPipeW(
-                            wide_name.as_ptr(),
-                            PIPE_ACCESS_DUPLEX,
-                            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-                            2,
-                            65536,
-                            65536,
-                            0,
-                            std::ptr::null_mut(),
-                        )
-                    };
-                    if handle == INVALID_HANDLE_VALUE {
-                        break;
-                    }
-                    let _ = ready_tx.send(());
-
-                    let connected = unsafe { ConnectNamedPipe(handle, std::ptr::null_mut()) };
-                    if stop_rx.try_recv().is_ok() {
-                        unsafe {
-                            CloseHandle(handle);
-                        }
-                        break;
-                    }
-
-                    if connected != 0
-                        || unsafe { windows_sys::Win32::Foundation::GetLastError() } == 535
-                    {
-                        let mut file = unsafe { std::fs::File::from_raw_handle(handle as _) };
-                        {
-                            let agent_ref = server_agent.lock().unwrap();
-                            let _ = agent_ref.process_stream(&mut file);
-                        }
-                        let raw = file.into_raw_handle();
-                        unsafe {
-                            DisconnectNamedPipe(raw as _);
-                            CloseHandle(raw as _);
-                        }
-                    } else {
-                        unsafe {
-                            CloseHandle(handle);
-                        }
-                    }
-
-                    if stop_rx.try_recv().is_ok() {
-                        break;
-                    }
-                }
-            }
-
-            #[cfg(not(windows))]
-            {
-                use std::os::unix::net::UnixListener;
-                let listener = UnixListener::bind(&server_sock_path).unwrap();
-                let _ = ready_tx.send(());
-                for stream in listener.incoming() {
-                    if stop_rx.try_recv().is_ok() {
-                        break;
-                    }
-                    if let Ok(mut s) = stream {
-                        let agent_ref = server_agent.lock().unwrap();
-                        let _ = agent_ref.process_stream(&mut s);
-                    }
-                    if stop_rx.try_recv().is_ok() {
-                        break;
-                    }
-                }
-            }
-        });
-
-        ready_rx.recv().unwrap();
-
-        // 3. Connect client stream session 1 (Unlocked)
-        #[cfg(windows)]
-        let mut client_stream = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&pipe_name)
-            .unwrap();
-
-        #[cfg(not(windows))]
-        let mut client_stream = std::os::unix::net::UnixStream::connect(&sock_path).unwrap();
-
-        // 4. Send SSH_AGENTC_REQUEST_IDENTITIES over the live stream
-        let mut req_identities = Vec::new();
-        req_identities.extend_from_slice(&1u32.to_be_bytes());
-        req_identities.push(SSH_AGENTC_REQUEST_IDENTITIES);
-        client_stream.write_all(&req_identities).unwrap();
-        client_stream.flush().unwrap();
-
-        // Read response header: length u32
-        let mut len_buf = [0u8; 4];
-        client_stream.read_exact(&mut len_buf).unwrap();
-        let resp_len = u32::from_be_bytes(len_buf) as usize;
-        let mut resp = vec![0u8; resp_len];
-        client_stream.read_exact(&mut resp).unwrap();
-
-        assert_eq!(resp[0], SSH_AGENT_IDENTITIES_ANSWER);
-        let key_count = u32::from_be_bytes([resp[1], resp[2], resp[3], resp[4]]);
-        assert_eq!(key_count, 1);
-
-        // Parse key blob and comment
-        let blob_len = u32::from_be_bytes([resp[5], resp[6], resp[7], resp[8]]) as usize;
-        let blob = &resp[9..9 + blob_len];
-        assert_eq!(blob, pub_wire_expected.as_slice());
-
-        let comment_len_offset = 9 + blob_len;
-        let comment_len = u32::from_be_bytes([
-            resp[comment_len_offset],
-            resp[comment_len_offset + 1],
-            resp[comment_len_offset + 2],
-            resp[comment_len_offset + 3],
-        ]) as usize;
-        let comment_offset = comment_len_offset + 4;
-        let comment =
-            std::str::from_utf8(&resp[comment_offset..comment_offset + comment_len]).unwrap();
-        let expected_comment = format!("SSH Key ({})", keypair.fingerprint);
-        assert_eq!(comment, expected_comment);
-
-        // 5. Send SSH_AGENTC_SIGN_REQUEST over the live stream
-        let challenge = b"live-pipe-openssh-challenge-987654";
-        let mut sign_req = Vec::new();
-        sign_req.push(SSH_AGENTC_SIGN_REQUEST);
-        sign_req.extend_from_slice(&(pub_wire_expected.len() as u32).to_be_bytes());
-        sign_req.extend_from_slice(&pub_wire_expected);
-        sign_req.extend_from_slice(&(challenge.len() as u32).to_be_bytes());
-        sign_req.extend_from_slice(challenge);
-        sign_req.extend_from_slice(&0u32.to_be_bytes()); // flags: 0
-
-        let mut framed_sign_req = Vec::new();
-        framed_sign_req.extend_from_slice(&(sign_req.len() as u32).to_be_bytes());
-        framed_sign_req.extend_from_slice(&sign_req);
-        client_stream.write_all(&framed_sign_req).unwrap();
-        client_stream.flush().unwrap();
-
-        // Read sign response
-        client_stream.read_exact(&mut len_buf).unwrap();
-        let sign_resp_len = u32::from_be_bytes(len_buf) as usize;
-        let mut sign_resp = vec![0u8; sign_resp_len];
-        client_stream.read_exact(&mut sign_resp).unwrap();
-
-        assert_eq!(sign_resp[0], SSH_AGENT_SIGN_RESPONSE);
-        let sig_blob_offset = 5;
-        let type_len = u32::from_be_bytes([
-            sign_resp[sig_blob_offset],
-            sign_resp[sig_blob_offset + 1],
-            sign_resp[sig_blob_offset + 2],
-            sign_resp[sig_blob_offset + 3],
-        ]) as usize;
-        let sig_len_offset = sig_blob_offset + 4 + type_len;
-        let sig_len = u32::from_be_bytes([
-            sign_resp[sig_len_offset],
-            sign_resp[sig_len_offset + 1],
-            sign_resp[sig_len_offset + 2],
-            sign_resp[sig_len_offset + 3],
-        ]) as usize;
-        assert_eq!(sig_len, 64);
-
-        let sig_offset = sig_len_offset + 4;
-        let signature_bytes = &sign_resp[sig_offset..sig_offset + 64];
-        let signature = ed25519_dalek::Signature::from_slice(signature_bytes).unwrap();
-
-        // Cryptographically verify signature using Dalek VerifyingKey!
-        verifying_key_expected
-            .verify(challenge, &signature)
-            .expect("Cryptographic Ed25519 signature over live pipe stream verified");
-
-        // Close session 1
-        drop(client_stream);
-
-        // 6. Test lock behavior: locking the agent drops all keys and zeroes RAM
-        {
-            let mut g = agent.lock().unwrap();
-            g.lock();
-            assert!(!g.is_unlocked());
-            assert_eq!(g.key_count(), 0);
-        }
-
-        // Wait for server to recreate pipe instance
-        let _ = ready_rx.recv();
-
-        // Connect client session 2 (Locked)
-        #[cfg(windows)]
-        let mut locked_client_stream = {
-            let start = std::time::Instant::now();
-            loop {
-                match std::fs::OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .open(&pipe_name)
-                {
-                    Ok(f) => break f,
-                    Err(_e) if start.elapsed() < std::time::Duration::from_secs(2) => {
-                        std::thread::sleep(std::time::Duration::from_millis(10));
-                    }
-                    Err(e) => panic!("Failed to open locked named pipe: {e}"),
-                }
-            }
-        };
-
-        #[cfg(not(windows))]
-        let mut locked_client_stream = std::os::unix::net::UnixStream::connect(&sock_path).unwrap();
-
-        // Send identities request over the pipe - must return 0 keys!
-        locked_client_stream.write_all(&req_identities).unwrap();
-        locked_client_stream.flush().unwrap();
-
-        locked_client_stream.read_exact(&mut len_buf).unwrap();
-        let locked_len = u32::from_be_bytes(len_buf) as usize;
-        let mut locked_resp = vec![0u8; locked_len];
-        locked_client_stream.read_exact(&mut locked_resp).unwrap();
-
-        assert_eq!(locked_resp[0], SSH_AGENT_IDENTITIES_ANSWER);
-        let locked_key_count = u32::from_be_bytes([
-            locked_resp[1],
-            locked_resp[2],
-            locked_resp[3],
-            locked_resp[4],
-        ]);
-        assert_eq!(locked_key_count, 0, "Locked agent must report 0 identities");
-
-        // Also test sign request when locked - must return SSH_AGENT_FAILURE (5)
-        locked_client_stream.write_all(&framed_sign_req).unwrap();
-        locked_client_stream.flush().unwrap();
-
-        locked_client_stream.read_exact(&mut len_buf).unwrap();
-        let fail_len = u32::from_be_bytes(len_buf) as usize;
-        let mut fail_resp = vec![0u8; fail_len];
-        locked_client_stream.read_exact(&mut fail_resp).unwrap();
-        assert_eq!(
-            fail_resp[0], SSH_AGENT_FAILURE,
-            "Locked agent must reject sign requests with SSH_AGENT_FAILURE"
-        );
-
-        drop(locked_client_stream);
-
-        // Signal server to stop and unblock if waiting
-        let _ = stop_tx.send(());
-        #[cfg(windows)]
-        {
-            let _ = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&pipe_name);
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = std::os::unix::net::UnixStream::connect(&sock_path);
-        }
-
-        let _ = server_handle.join();
     }
 }

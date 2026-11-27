@@ -97,6 +97,7 @@ fn platform_atomic_rename(from: &Path, to: &Path) -> Result<(), FormatError> {
 
     // Retry loop with exponential backoff for transient file locks (antivirus, indexer)
     for attempt in 0..5 {
+        // SAFETY: `from_wide` and `to_wide` are null-terminated UTF-16 buffers that outlive the call.
         let res = unsafe {
             windows_sys::Win32::Storage::FileSystem::MoveFileExW(
                 from_wide.as_ptr(),
@@ -108,6 +109,7 @@ fn platform_atomic_rename(from: &Path, to: &Path) -> Result<(), FormatError> {
             success = true;
             break;
         }
+        // SAFETY: `GetLastError` reads the calling thread's last-error code with no pointer args.
         last_err = unsafe { windows_sys::Win32::Foundation::GetLastError() };
         std::thread::sleep(std::time::Duration::from_millis(10 * (1 << attempt)));
     }

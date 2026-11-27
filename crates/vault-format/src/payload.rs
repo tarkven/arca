@@ -41,10 +41,14 @@ pub fn build_payload_aad(
 /// # Errors
 /// Returns `FormatError::ExtentCapacityExceeded` if plaintext exceeds the fixed cap.
 pub fn calculate_extent_size(plain_len: usize, extent_capacity: u64) -> Result<usize, FormatError> {
-    let min_required = plain_len + PAYLOAD_OVERHEAD;
+    let min_required = plain_len
+        .checked_add(PAYLOAD_OVERHEAD)
+        .ok_or_else(|| FormatError::CorruptedContainer("Payload length overflow".to_string()))?;
 
     if extent_capacity > 0 {
-        let cap = extent_capacity as usize;
+        let cap = usize::try_from(extent_capacity).map_err(|_| {
+            FormatError::CorruptedContainer("Extent capacity exceeds platform usize".to_string())
+        })?;
         if min_required > cap {
             return Err(FormatError::ExtentCapacityExceeded {
                 required: min_required,
@@ -60,7 +64,9 @@ pub fn calculate_extent_size(plain_len: usize, extent_capacity: u64) -> Result<u
         } else {
             PADDING_BLOCK_SIZE - remainder
         };
-        Ok(min_required + pad)
+        min_required.checked_add(pad).ok_or_else(|| {
+            FormatError::CorruptedContainer("Padded extent size overflow".to_string())
+        })
     }
 }
 
@@ -162,7 +168,7 @@ pub fn unpack_payload_extent(
         return Err(FormatError::UnsupportedVersion(inner_version));
     }
 
-    let plain_len = u64::from_le_bytes([
+    let plain_len_u64 = u64::from_le_bytes([
         decrypted[2],
         decrypted[3],
         decrypted[4],
@@ -171,9 +177,13 @@ pub fn unpack_payload_extent(
         decrypted[7],
         decrypted[8],
         decrypted[9],
-    ]) as usize;
+    ]);
 
-    if 10 + plain_len > decrypted.len() {
+    let plain_len = usize::try_from(plain_len_u64).map_err(|_| {
+        FormatError::CorruptedContainer("Plaintext length exceeds platform usize".to_string())
+    })?;
+
+    if plain_len > decrypted.len() - 10 {
         return Err(FormatError::CorruptedContainer(
             "Plaintext length exceeds decrypted envelope bounds".to_string(),
         ));

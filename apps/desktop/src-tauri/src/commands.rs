@@ -141,6 +141,10 @@ pub struct VaultInfo {
     pub item_count: usize,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub theme: String,
@@ -149,6 +153,8 @@ pub struct AppSettings {
     pub last_vault_path: Option<String>,
     #[serde(default)]
     pub paired_clients: Vec<vault_core::pairing::PairedClientRecord>,
+    #[serde(default = "default_true")]
+    pub screen_capture_protection: bool,
 }
 
 impl Default for AppSettings {
@@ -159,8 +165,21 @@ impl Default for AppSettings {
             clipboard_clear_seconds: 15,
             last_vault_path: None,
             paired_clients: Vec::new(),
+            screen_capture_protection: true,
         }
     }
+}
+
+/// Loads `AppSettings` from disk, returning defaults if missing or invalid.
+pub fn load_settings_from_disk(path: &Path) -> AppSettings {
+    if path.exists() {
+        if let Ok(content) = fs::read_to_string(path) {
+            if let Ok(settings) = serde_json::from_str::<AppSettings>(&content) {
+                return settings;
+            }
+        }
+    }
+    AppSettings::default()
 }
 
 // Helper to format bytes cleanly
@@ -1035,7 +1054,105 @@ pub fn upsert_item(
     Ok(summary)
 }
 
-// ======================== GENERATOR COMMANDS ========================
+#[tauri::command]
+pub fn set_screen_capture_protection(
+    enabled: bool,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(window) = app.get_webview_window("main") {
+        window
+            .set_content_protected(enabled)
+            .map_err(|e| format!("Failed to update screen capture protection: {e}"))?;
+    }
+    let mut settings = load_settings_from_disk(&state.settings_path);
+    settings.screen_capture_protection = enabled;
+    let json = serde_json::to_string_pretty(&settings)
+        .map_err(|e| format!("Failed to serialize settings: {e}"))?;
+    fs::write(&state.settings_path, json).map_err(|e| format!("Failed to save settings: {e}"))?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KdfBenchmarkItem {
+    pub memory_kib: u32,
+    pub iterations: u32,
+    pub parallelism: u32,
+    pub duration_ms: u64,
+    pub recommended: bool,
+}
+
+#[tauri::command]
+pub fn benchmark_kdf() -> Result<Vec<KdfBenchmarkItem>, String> {
+    let results =
+        vault_crypto::benchmark_kdf_profiles().map_err(|e| format!("KDF benchmark failed: {e}"))?;
+    Ok(results
+        .into_iter()
+        .map(|r| KdfBenchmarkItem {
+            memory_kib: r.memory_kib,
+            iterations: r.iterations,
+            parallelism: r.parallelism,
+            duration_ms: r.duration_ms,
+            recommended: r.recommended,
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub fn upgrade_kdf_params(
+    current_password: String,
+    keyfile_path: Option<String>,
+    memory_kib: u32,
+    iterations: u32,
+    parallelism: u32,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
+    let session = match guard.as_mut() {
+        Some(s) if !s.is_expired() => {
+            s.touch();
+            s
+        }
+        _ => {
+            *guard = None;
+            return Err("Vault is locked".to_string());
+        }
+    };
+
+    let keyfile_bytes = if let Some(kf) = keyfile_path {
+        if !kf.trim().is_empty() {
+            Some(fs::read(&kf).map_err(|e| format!("Failed to read keyfile: {e}"))?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let new_params = vault_crypto::KdfParams {
+        iterations,
+        memory_kib,
+        parallelism,
+    };
+
+    let (updated_bytes, new_header_bytes) = VaultContainer::upgrade_kdf_params(
+        &session.container_bytes,
+        &session.unlocked,
+        current_password.as_bytes(),
+        keyfile_bytes.as_deref(),
+        &new_params,
+    )
+    .map_err(|e| format!("Failed to upgrade KDF parameters: {e}"))?;
+
+    vault_format::atomic_write_vault(&session.vault_path, &updated_bytes)
+        .map_err(|e| format!("Failed to save upgraded vault: {e}"))?;
+
+    session.unlocked.header_bytes = new_header_bytes;
+    session.unlocked.container_hash = *blake3::hash(&updated_bytes).as_bytes();
+    session.container_bytes = updated_bytes;
+    Ok(())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PasswordGenRequest {
@@ -1354,28 +1471,32 @@ pub fn revoke_paired_client(client_id: String, state: State<'_, AppState>) -> Re
 
 #[tauri::command]
 pub fn approve_pairing(client_id: String, state: State<'_, AppState>) -> Result<(), String> {
-    let mut pending_guard = state.pending_pairing.lock().unwrap();
+    let mut pending_guard = state
+        .pending_pairing
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
     if let Some(pending) = pending_guard.take() {
         if pending.client_id == client_id {
             let _ = pending.response_tx.send(true);
             return Ok(());
-        } else {
-            *pending_guard = Some(pending);
         }
+        *pending_guard = Some(pending);
     }
     Err("No matching pending pairing request found".to_string())
 }
 
 #[tauri::command]
 pub fn reject_pairing(client_id: String, state: State<'_, AppState>) -> Result<(), String> {
-    let mut pending_guard = state.pending_pairing.lock().unwrap();
+    let mut pending_guard = state
+        .pending_pairing
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
     if let Some(pending) = pending_guard.take() {
         if pending.client_id == client_id {
             let _ = pending.response_tx.send(false);
             return Ok(());
-        } else {
-            *pending_guard = Some(pending);
         }
+        *pending_guard = Some(pending);
     }
     Err("No matching pending pairing request found".to_string())
 }
@@ -1505,6 +1626,7 @@ pub fn start_ssh_agent(state: State<'_, AppState>) -> Result<SshAgentStatus, Str
                     break;
                 }
 
+                // SAFETY: `wide_name` is null-terminated UTF-16 and outlives `CreateNamedPipeW`.
                 let handle = unsafe {
                     CreateNamedPipeW(
                         wide_name.as_ptr(),
@@ -1523,27 +1645,32 @@ pub fn start_ssh_agent(state: State<'_, AppState>) -> Result<SshAgentStatus, Str
                     continue;
                 }
 
+                // SAFETY: `handle` is a valid named pipe handle returned by `CreateNamedPipeW`.
                 let connected = unsafe { ConnectNamedPipe(handle, std::ptr::null_mut()) };
                 if stop_rx.try_recv().is_ok() {
+                    // SAFETY: `handle` is valid and not yet wrapped in `File`.
                     unsafe {
                         CloseHandle(handle);
                     }
                     break;
                 }
 
-                if connected != 0
-                    || unsafe { windows_sys::Win32::Foundation::GetLastError() } == 535
-                {
+                // SAFETY: `GetLastError` reads the calling thread's last-error code.
+                let last_err = unsafe { windows_sys::Win32::Foundation::GetLastError() };
+                if connected != 0 || last_err == 535 {
+                    // SAFETY: `handle` is an open, connected pipe handle owned exclusively here.
                     let mut file = unsafe { std::fs::File::from_raw_handle(handle as _) };
                     if shared_state.is_unlocked() {
                         let _ = agent.process_stream(&mut file);
                     }
                     let raw = file.into_raw_handle();
+                    // SAFETY: `raw` is the valid pipe handle extracted from `file`.
                     unsafe {
                         DisconnectNamedPipe(raw as _);
                         CloseHandle(raw as _);
                     }
                 } else {
+                    // SAFETY: `handle` is valid and failed to connect.
                     unsafe {
                         CloseHandle(handle);
                     }

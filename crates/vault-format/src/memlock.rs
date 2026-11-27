@@ -18,12 +18,16 @@ pub fn lock_memory(slice: &[u8]) -> bool {
     let len = slice.len();
 
     #[cfg(windows)]
+    // SAFETY: `ptr` and `len` come from a valid `slice`, and `VirtualLock` only locks the
+    // backing pages in physical memory without dereferencing or mutating the data.
     unsafe {
         use windows_sys::Win32::System::Memory::VirtualLock;
         VirtualLock(ptr.cast(), len) != 0
     }
 
     #[cfg(unix)]
+    // SAFETY: `ptr` and `len` come from a valid `slice`, and `mlock` only locks the
+    // backing pages in physical memory without dereferencing or mutating the data.
     unsafe {
         libc::mlock(ptr.cast(), len) == 0
     }
@@ -44,12 +48,16 @@ pub fn unlock_memory(slice: &[u8]) -> bool {
     let len = slice.len();
 
     #[cfg(windows)]
+    // SAFETY: `ptr` and `len` come from a valid `slice`, and `VirtualUnlock` only unlocks the
+    // previously locked pages without dereferencing or mutating the data.
     unsafe {
         use windows_sys::Win32::System::Memory::VirtualUnlock;
         VirtualUnlock(ptr.cast(), len) != 0
     }
 
     #[cfg(unix)]
+    // SAFETY: `ptr` and `len` come from a valid `slice`, and `munlock` only unlocks the
+    // previously locked pages without dereferencing or mutating the data.
     unsafe {
         libc::munlock(ptr.cast(), len) == 0
     }

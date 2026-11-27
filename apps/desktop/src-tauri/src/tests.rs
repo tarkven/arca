@@ -81,7 +81,7 @@ fn test_desktop_unlock_and_zero_leak_summaries() {
     );
     let state = AppState::new();
     {
-        let mut guard = state.session.lock().unwrap();
+        let mut guard = state.session.lock().expect("session lock");
         *guard = Some(session);
     }
 
@@ -89,8 +89,8 @@ fn test_desktop_unlock_and_zero_leak_summaries() {
 
     // Verify item_to_summary zero-leak invariant:
     // Summaries MUST NEVER contain the raw password, .env secret, or card CVV!
-    let guard = state.session.lock().unwrap();
-    let s = guard.as_ref().unwrap();
+    let guard = state.session.lock().expect("session lock");
+    let s = guard.as_ref().expect("unlocked session");
 
     for item in &s.document.items {
         let summary = item_to_summary(item);
@@ -124,7 +124,7 @@ fn test_desktop_lock_zeroizes_and_rejects_subsequent_access() {
     );
     let state = AppState::new();
     {
-        let mut guard = state.session.lock().unwrap();
+        let mut guard = state.session.lock().expect("session lock");
         *guard = Some(session);
     }
     assert!(state.is_unlocked());
@@ -134,7 +134,7 @@ fn test_desktop_lock_zeroizes_and_rejects_subsequent_access() {
     assert!(!state.is_unlocked());
 
     // Verify session in RAM is None
-    let guard = state.session.lock().unwrap();
+    let guard = state.session.lock().expect("session lock");
     assert!(guard.is_none());
 }
 
@@ -160,7 +160,7 @@ fn test_desktop_auto_lock_idle_expiration() {
     );
     let state = AppState::new();
     {
-        let mut guard = state.session.lock().unwrap();
+        let mut guard = state.session.lock().expect("session lock");
         *guard = Some(session);
     }
 
@@ -172,7 +172,7 @@ fn test_desktop_auto_lock_idle_expiration() {
     // Accessing through is_unlocked detects expiration and drops session
     assert!(!state.is_unlocked());
 
-    let guard = state.session.lock().unwrap();
+    let guard = state.session.lock().expect("session lock");
     assert!(guard.is_none());
 }
 
@@ -190,6 +190,7 @@ fn test_desktop_settings_persistence() {
         clipboard_clear_seconds: 30,
         last_vault_path: Some("C:\\my_vault.vlt".to_string()),
         paired_clients: Vec::new(),
+        screen_capture_protection: true,
     };
 
     let json = serde_json::to_string_pretty(&settings).expect("json");
@@ -215,7 +216,7 @@ fn test_desktop_paired_clients_persistence() {
         client_name: "Chrome 128 (Test)".to_string(),
         public_key: [1u8; 32],
         shared_secret: [2u8; 32],
-        paired_at: 1730000000,
+        paired_at: 1_730_000_000,
         last_sequence: 42,
     };
 
@@ -225,6 +226,7 @@ fn test_desktop_paired_clients_persistence() {
         clipboard_clear_seconds: 15,
         last_vault_path: None,
         paired_clients: vec![client.clone()],
+        screen_capture_protection: true,
     };
 
     let json = serde_json::to_string(&settings).expect("serialize");

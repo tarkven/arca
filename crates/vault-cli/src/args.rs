@@ -7,7 +7,7 @@ use std::path::PathBuf;
 #[derive(Parser, Debug)]
 #[command(name = "arca")]
 #[command(author = "ARCA Contributors")]
-#[command(version = "0.1.0")]
+#[command(version = env!("CARGO_PKG_VERSION"))]
 #[command(
     about = "100% Free, Zero-Cloud, Portable Password & Universal Secrets Manager",
     long_about = "ARCA is an ultra-secure, zero-cloud portable password and secrets container format.\nAll data is stored in a single encrypted .vlt file with no telemetry and no cloud backend."
@@ -162,6 +162,9 @@ pub enum Commands {
 
     /// Verify the AEAD authenticity and structural integrity of the vault container.
     Verify,
+
+    /// Benchmark Argon2id KDF profiles (64/128/256/512 MiB) on the current CPU.
+    Benchmark,
 
     /// Native messaging host registration for browser extension integration.
     #[command(subcommand)]

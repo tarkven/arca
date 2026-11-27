@@ -230,7 +230,11 @@ impl VaultContainer {
                     composite_key.zeroize();
 
                     // Read payload extent
-                    let offset = slot_data.extent_offset as usize;
+                    let offset = usize::try_from(slot_data.extent_offset).map_err(|_| {
+                        FormatError::CorruptedContainer(
+                            "Extent offset exceeds platform usize".to_string(),
+                        )
+                    })?;
                     if offset < TOTAL_HEADER_REGION || offset > container_bytes.len() {
                         return Err(FormatError::CorruptedContainer(
                             "Invalid extent offset in slot".to_string(),
@@ -238,18 +242,25 @@ impl VaultContainer {
                     }
 
                     let extent_len = if slot_data.extent_capacity > 0 {
-                        slot_data.extent_capacity as usize
+                        usize::try_from(slot_data.extent_capacity).map_err(|_| {
+                            FormatError::CorruptedContainer(
+                                "Extent capacity exceeds platform usize".to_string(),
+                            )
+                        })?
                     } else {
                         container_bytes.len() - offset
                     };
 
-                    if offset + extent_len > container_bytes.len() {
+                    let extent_end = offset.checked_add(extent_len).ok_or_else(|| {
+                        FormatError::CorruptedContainer("Payload extent end overflow".to_string())
+                    })?;
+                    if extent_end > container_bytes.len() {
                         return Err(FormatError::CorruptedContainer(
                             "Payload extent overflows container boundary".to_string(),
                         ));
                     }
 
-                    let raw_extent = &container_bytes[offset..offset + extent_len];
+                    let raw_extent = &container_bytes[offset..extent_end];
                     let plaintext = unpack_payload_extent(
                         raw_extent,
                         &slot_data,
@@ -318,6 +329,81 @@ impl VaultContainer {
         updated[slot_offset..slot_offset + SLOT_SIZE].copy_from_slice(&new_slot_record);
 
         Ok(updated)
+    }
+
+    /// Upgrades the container's Argon2id KDF parameters in `FileHeader` and re-authenticates
+    /// the active key slot and payload extent against the new header AAD.
+    ///
+    /// Returns `(updated_container_bytes, updated_header_bytes)`.
+    ///
+    /// # Errors
+    /// Returns `FormatError` if KDF validation, slot encryption, or payload packing fails.
+    pub fn upgrade_kdf_params(
+        container_bytes: &[u8],
+        unlocked: &UnlockedVault,
+        passphrase: &[u8],
+        keyfile: Option<&[u8]>,
+        new_kdf_params: &KdfParams,
+    ) -> Result<(Vec<u8>, [u8; HEADER_SIZE]), FormatError> {
+        new_kdf_params.validate(false)?;
+        let mut header = FileHeader::from_bytes(&unlocked.header_bytes)?;
+        header.kdf_iterations = new_kdf_params.iterations;
+        header.kdf_memory_kib = new_kdf_params.memory_kib;
+        header.kdf_parallelism = new_kdf_params.parallelism;
+        let new_header_bytes = header.to_bytes();
+
+        let mut comp = derive_composite_key(passphrase, keyfile, None);
+        let mut new_salt = [0u8; 32];
+        OsRng.fill_bytes(&mut new_salt);
+
+        let mut kek = derive_kek(&comp, &new_salt, new_kdf_params)?;
+        comp.zeroize();
+
+        let new_slot_record = encrypt_slot(
+            &unlocked.slot_data,
+            &kek,
+            &new_salt,
+            &new_header_bytes,
+            unlocked.slot_index,
+        )?;
+        kek.zeroize();
+
+        let new_extent = pack_payload_extent(
+            &unlocked.plaintext,
+            &unlocked.slot_data,
+            &new_header_bytes,
+            unlocked.slot_index,
+        )?;
+
+        let mut updated = Vec::from(container_bytes);
+        updated[0..HEADER_SIZE].copy_from_slice(&new_header_bytes);
+        let slot_offset = HEADER_SIZE + (unlocked.slot_index as usize) * SLOT_SIZE;
+        updated[slot_offset..slot_offset + SLOT_SIZE].copy_from_slice(&new_slot_record);
+
+        let offset = usize::try_from(unlocked.slot_data.extent_offset).map_err(|_| {
+            FormatError::CorruptedContainer("Extent offset exceeds platform usize".to_string())
+        })?;
+        if unlocked.slot_data.extent_capacity > 0 {
+            let cap = usize::try_from(unlocked.slot_data.extent_capacity).map_err(|_| {
+                FormatError::CorruptedContainer(
+                    "Extent capacity exceeds platform usize".to_string(),
+                )
+            })?;
+            let end = offset.checked_add(cap).ok_or_else(|| {
+                FormatError::CorruptedContainer("Extent bounds overflow".to_string())
+            })?;
+            if end > updated.len() {
+                return Err(FormatError::CorruptedContainer(
+                    "Extent bounds out of file range".to_string(),
+                ));
+            }
+            updated[offset..end].copy_from_slice(&new_extent);
+        } else {
+            updated.truncate(offset);
+            updated.extend_from_slice(&new_extent);
+        }
+
+        Ok((updated, new_header_bytes))
     }
 
     /// Recovers a vault slot using a reconstructed Vault Encryption Key (VEK)

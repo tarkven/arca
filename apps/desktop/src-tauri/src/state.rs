@@ -8,15 +8,23 @@ use std::time::{Duration, Instant};
 use vault_core::model::document::VaultDocument;
 use vault_core::pairing::PairingKeypair;
 use vault_format::UnlockedVault;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// Pending browser extension pairing request awaiting user confirmation.
+#[derive(Zeroize, ZeroizeOnDrop)]
 pub struct PendingPairing {
+    #[zeroize(skip)]
     pub client_id: String,
+    #[zeroize(skip)]
     pub client_name: String,
+    #[zeroize(skip)]
     pub public_key: [u8; 32],
     pub shared_secret: [u8; 32],
+    #[zeroize(skip)]
     pub desktop_public_key: [u8; 32],
+    #[zeroize(skip)]
     pub sas_code: String,
+    #[zeroize(skip)]
     pub response_tx: Sender<bool>,
 }
 
@@ -139,12 +147,7 @@ impl AppState {
         }
     }
 
-    /// Locks the vault and explicitly drops the session, zeroizing all sensitive data in memory.
-    /// Also stops the SSH agent daemon and wipes all keys in RAM.
-    pub fn lock(&self) {
-        let mut guard = self.session.lock().unwrap_or_else(|p| p.into_inner());
-        *guard = None;
-
+    fn stop_ssh_agent(&self) {
         if let Ok(mut agent_guard) = self.ssh_agent.lock() {
             if let Some(tx) = agent_guard.stop_tx.take() {
                 let _ = tx.send(());
@@ -165,34 +168,23 @@ impl AppState {
         }
     }
 
+    /// Locks the vault and explicitly drops the session, zeroizing all sensitive data in memory.
+    /// Also stops the SSH agent daemon and wipes all keys in RAM.
+    pub fn lock(&self) {
+        let mut guard = self.session.lock().unwrap_or_else(|p| p.into_inner());
+        *guard = None;
+        drop(guard);
+        self.stop_ssh_agent();
+    }
+
     /// Returns true if a session is currently unlocked and not expired.
     pub fn is_unlocked(&self) -> bool {
         let mut guard = self.session.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(session) = guard.as_mut() {
             if session.is_expired() {
                 *guard = None;
-
-                if let Ok(mut agent_guard) = self.ssh_agent.lock() {
-                    if let Some(tx) = agent_guard.stop_tx.take() {
-                        let _ = tx.send(());
-                        #[cfg(windows)]
-                        {
-                            let _ = std::fs::OpenOptions::new()
-                                .read(true)
-                                .write(true)
-                                .open(&agent_guard.pipe_or_socket);
-                        }
-                        #[cfg(not(windows))]
-                        {
-                            let _ = std::os::unix::net::UnixStream::connect(
-                                &agent_guard.pipe_or_socket,
-                            );
-                        }
-                    }
-                    agent_guard.is_running = false;
-                    agent_guard.key_count = 0;
-                }
-
+                drop(guard);
+                self.stop_ssh_agent();
                 false
             } else {
                 true

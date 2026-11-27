@@ -173,6 +173,9 @@ fn run() -> Result<()> {
         Commands::Verify => {
             commands::handle_verify(&vault_path)?;
         }
+        Commands::Benchmark => {
+            commands::handle_benchmark()?;
+        }
         Commands::NativeHost(cmd) => match cmd {
             args::NativeHostCommands::Install {
                 browser,

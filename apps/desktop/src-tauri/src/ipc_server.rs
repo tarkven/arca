@@ -45,6 +45,7 @@ fn run_named_pipe_server(app_handle: tauri::AppHandle, state: Arc<AppState>) {
         .collect();
 
     loop {
+        // SAFETY: `wide_name` is null-terminated UTF-16 and outlives `CreateNamedPipeW`.
         let handle = unsafe {
             CreateNamedPipeW(
                 wide_name.as_ptr(),
@@ -63,22 +64,34 @@ fn run_named_pipe_server(app_handle: tauri::AppHandle, state: Arc<AppState>) {
             continue;
         }
 
+        // SAFETY: `handle` is a valid named pipe handle returned by `CreateNamedPipeW`.
         let connected = unsafe { ConnectNamedPipe(handle, std::ptr::null_mut()) };
+        // SAFETY: `GetLastError` reads the calling thread's last-error code.
+        let last_err = unsafe { windows_sys::Win32::Foundation::GetLastError() };
         // ConnectNamedPipe returns non-zero on success, or 0 with ERROR_PIPE_CONNECTED (535)
-        if connected != 0 || unsafe { windows_sys::Win32::Foundation::GetLastError() } == 535 {
-            let mut file = unsafe { std::fs::File::from_raw_handle(handle as _) };
-            while let Ok(Some(msg_bytes)) = vault_nmh::read_framed_message(&mut file) {
-                let resp_bytes = handle_ipc_message(&msg_bytes, &app_handle, &state);
-                if vault_nmh::write_framed_message(&mut file, &resp_bytes).is_err() {
-                    break;
+        if connected != 0 || last_err == 535 {
+            let app_clone = app_handle.clone();
+            let state_clone = Arc::clone(&state);
+            let raw_handle = handle as usize;
+            std::thread::spawn(move || {
+                // SAFETY: `raw_handle` is a connected named pipe handle transferred exclusively
+                // to this worker thread.
+                let mut file = unsafe { std::fs::File::from_raw_handle(raw_handle as _) };
+                while let Ok(Some(msg_bytes)) = vault_nmh::read_framed_message(&mut file) {
+                    let resp_bytes = handle_ipc_message(&msg_bytes, &app_clone, &state_clone);
+                    if vault_nmh::write_framed_message(&mut file, &resp_bytes).is_err() {
+                        break;
+                    }
                 }
-            }
-            let raw = file.into_raw_handle();
-            unsafe {
-                DisconnectNamedPipe(raw as _);
-                CloseHandle(raw as _);
-            }
+                let raw = file.into_raw_handle();
+                // SAFETY: `raw` is the valid pipe handle extracted from `file`.
+                unsafe {
+                    DisconnectNamedPipe(raw as _);
+                    CloseHandle(raw as _);
+                }
+            });
         } else {
+            // SAFETY: `handle` is valid and failed to connect.
             unsafe {
                 CloseHandle(handle);
             }
@@ -104,12 +117,16 @@ fn run_unix_socket_server(app_handle: tauri::AppHandle, state: Arc<AppState>) {
 
         for stream in listener.incoming() {
             if let Ok(mut stream) = stream {
-                while let Ok(Some(msg_bytes)) = vault_nmh::read_framed_message(&mut stream) {
-                    let resp = handle_ipc_message(&msg_bytes, &app_handle, &state);
-                    if vault_nmh::write_framed_message(&mut stream, &resp).is_err() {
-                        break;
+                let app_clone = app_handle.clone();
+                let state_clone = Arc::clone(&state);
+                std::thread::spawn(move || {
+                    while let Ok(Some(msg_bytes)) = vault_nmh::read_framed_message(&mut stream) {
+                        let resp = handle_ipc_message(&msg_bytes, &app_clone, &state_clone);
+                        if vault_nmh::write_framed_message(&mut stream, &resp).is_err() {
+                            break;
+                        }
                     }
-                }
+                });
             }
         }
     }
@@ -133,7 +150,7 @@ fn handle_ipc_message(msg: &[u8], app_handle: &tauri::AppHandle, state: &Arc<App
             let is_unlocked = state.is_unlocked();
             serde_json::to_vec(&serde_json::json!({
                 "status": if is_unlocked { "unlocked" } else { "locked" },
-                "version": "0.1.0"
+                "version": env!("CARGO_PKG_VERSION")
             }))
             .unwrap_or_default()
         }
@@ -154,22 +171,38 @@ fn handle_pair_request(
 ) -> Vec<u8> {
     let client_id = req["client_id"].as_str().unwrap_or_default();
     let client_name = req["client_name"].as_str().unwrap_or("Browser Extension");
-    let pubkey_arr = req["public_key"].as_array();
-
-    if client_id.is_empty() || pubkey_arr.is_none() {
+    let Some(pubkey_arr) = req["public_key"].as_array() else {
         return serde_json::to_vec(&serde_json::json!({
             "status": "error",
-            "error": "Missing client_id or public_key in pair request"
+            "error": "Missing public_key in pair request"
+        }))
+        .unwrap_or_default();
+    };
+
+    if client_id.is_empty() || pubkey_arr.len() != 32 {
+        return serde_json::to_vec(&serde_json::json!({
+            "status": "error",
+            "error": "Invalid client_id or public_key length in pair request"
         }))
         .unwrap_or_default();
     }
 
     let mut client_pub_bytes = [0u8; 32];
-    for (i, v) in pubkey_arr.unwrap().iter().take(32).enumerate() {
-        client_pub_bytes[i] = v.as_u64().unwrap_or(0) as u8;
+    for (i, v) in pubkey_arr.iter().enumerate() {
+        let Some(byte) = v.as_u64().and_then(|n| u8::try_from(n).ok()) else {
+            return serde_json::to_vec(&serde_json::json!({
+                "status": "error",
+                "error": "Invalid public_key byte in pair request"
+            }))
+            .unwrap_or_default();
+        };
+        client_pub_bytes[i] = byte;
     }
 
-    let desktop_kp = state.desktop_keypair.lock().unwrap();
+    let desktop_kp = state
+        .desktop_keypair
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
     let desktop_pub = desktop_kp.public_key_bytes();
     let shared_secret = desktop_kp.diffie_hellman(&client_pub_bytes);
     let sas_code = compute_sas_code(&shared_secret);
@@ -177,7 +210,10 @@ fn handle_pair_request(
 
     let (tx, rx) = std::sync::mpsc::channel();
     {
-        let mut pending = state.pending_pairing.lock().unwrap();
+        let mut pending = state
+            .pending_pairing
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         *pending = Some(PendingPairing {
             client_id: client_id.to_string(),
             client_name: client_name.to_string(),

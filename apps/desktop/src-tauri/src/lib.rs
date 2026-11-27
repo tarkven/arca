@@ -4,6 +4,7 @@ pub mod biometric;
 pub mod clipboard;
 pub mod commands;
 pub mod ipc_server;
+pub mod session_lock;
 pub mod state;
 
 #[cfg(test)]
@@ -21,7 +22,13 @@ pub fn run() {
         .manage(AppState::new())
         .setup(|app| {
             let state = app.state::<AppState>().inner().clone();
-            ipc_server::start_ipc_server(app.handle().clone(), Arc::new(state));
+            let settings = load_settings_from_disk(&state.settings_path);
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_content_protected(settings.screen_capture_protection);
+            }
+            let shared_state = Arc::new(state);
+            ipc_server::start_ipc_server(app.handle().clone(), Arc::clone(&shared_state));
+            session_lock::start_session_lock_monitor(app.handle().clone(), shared_state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -63,6 +70,9 @@ pub fn run() {
             import_data,
             import_data_file,
             pull_p2p_sync,
+            set_screen_capture_protection,
+            benchmark_kdf,
+            upgrade_kdf_params,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ARCA desktop application");

@@ -1187,6 +1187,7 @@ pub fn handle_ssh_agent(
             .collect();
 
         loop {
+            // SAFETY: `wide_name` is null-terminated UTF-16 and outlives `CreateNamedPipeW`.
             let handle = unsafe {
                 CreateNamedPipeW(
                     wide_name.as_ptr(),
@@ -1205,16 +1206,22 @@ pub fn handle_ssh_agent(
                 continue;
             }
 
+            // SAFETY: `handle` is a valid named pipe handle returned by `CreateNamedPipeW`.
             let connected = unsafe { ConnectNamedPipe(handle, std::ptr::null_mut()) };
-            if connected != 0 || unsafe { windows_sys::Win32::Foundation::GetLastError() } == 535 {
+            // SAFETY: `GetLastError` reads the calling thread's last-error code.
+            let last_err = unsafe { windows_sys::Win32::Foundation::GetLastError() };
+            if connected != 0 || last_err == 535 {
+                // SAFETY: `handle` is an open, connected pipe handle owned exclusively here.
                 let mut file = unsafe { std::fs::File::from_raw_handle(handle as _) };
                 let _ = agent.process_stream(&mut file);
                 let raw = file.into_raw_handle();
+                // SAFETY: `raw` is the valid pipe handle extracted from `file`.
                 unsafe {
                     DisconnectNamedPipe(raw as _);
                     CloseHandle(raw as _);
                 }
             } else {
+                // SAFETY: `handle` is valid and failed to connect.
                 unsafe {
                     CloseHandle(handle);
                 }
@@ -1284,5 +1291,40 @@ pub fn handle_import(
             println!("    - {w}");
         }
     }
+    Ok(())
+}
+
+/// Benchmarks Argon2id KDF profiles on the current CPU and recommends an interactive tier.
+pub fn handle_benchmark() -> Result<()> {
+    println!("Benchmarking Argon2id KDF profiles (t=3, p=4) on this CPU...\n");
+    let results = vault_crypto::benchmark_kdf_profiles()?;
+
+    let mut table = Table::new();
+    table.load_preset(UTF8_FULL);
+    table.set_header(vec![
+        "Memory",
+        "Iterations",
+        "Parallelism",
+        "Duration",
+        "Recommendation",
+    ]);
+
+    for r in &results {
+        let mem_mib = r.memory_kib / 1024;
+        let rec = if r.recommended {
+            "Recommended (300-600 ms target)".green().bold().to_string()
+        } else {
+            String::new()
+        };
+        table.add_row(vec![
+            format!("{mem_mib} MiB"),
+            r.iterations.to_string(),
+            r.parallelism.to_string(),
+            format!("{} ms", r.duration_ms),
+            rec,
+        ]);
+    }
+
+    println!("{table}");
     Ok(())
 }

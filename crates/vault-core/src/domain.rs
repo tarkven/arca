@@ -107,11 +107,12 @@ pub fn match_login_domain(
             }
         }
         MatchType::Regex => {
-            // Fallback to substring matching if regex is treated literally
-            if page_url.contains(credential_uri) {
-                MatchOutcome::Matched
-            } else {
-                MatchOutcome::Rejected
+            if credential_uri.is_empty() || credential_uri.len() > 256 {
+                return MatchOutcome::Rejected;
+            }
+            match regex_lite::Regex::new(credential_uri) {
+                Ok(re) if re.is_match(page_url) => MatchOutcome::Matched,
+                _ => MatchOutcome::Rejected,
             }
         }
     }

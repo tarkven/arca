@@ -132,6 +132,80 @@ pub fn derive_kek(
     Ok(kek)
 }
 
+/// Result of benchmarking a single Argon2id KDF hardware profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KdfBenchmarkResult {
+    /// Memory cost in KiB.
+    pub memory_kib: u32,
+    /// Iteration count (t_cost).
+    pub iterations: u32,
+    /// Parallelism lanes (p_cost).
+    pub parallelism: u32,
+    /// Measured wall-clock duration in milliseconds.
+    pub duration_ms: u64,
+    /// Whether this profile is recommended for the current CPU (300-600 ms target).
+    pub recommended: bool,
+}
+
+/// Benchmarks standard Argon2id profiles (64, 128, 256, 512 MiB) on the current CPU
+/// and marks the strongest profile within the 300-600 ms interactive target as recommended.
+///
+/// # Errors
+/// Returns `CryptoError` if any Argon2id invocation fails.
+pub fn benchmark_kdf_profiles() -> Result<Vec<KdfBenchmarkResult>, CryptoError> {
+    let profiles: &[(u32, u32, u32)] = &[
+        (65_536, 3, 4),  // 64 MiB
+        (131_072, 3, 4), // 128 MiB
+        (262_144, 3, 4), // 256 MiB
+        (524_288, 3, 4), // 512 MiB
+    ];
+
+    let dummy_key = [0xA5u8; 32];
+    let dummy_salt = [0x5Au8; 32];
+    let mut results = Vec::with_capacity(profiles.len());
+
+    for &(memory_kib, iterations, parallelism) in profiles {
+        let params = KdfParams {
+            iterations,
+            memory_kib,
+            parallelism,
+        };
+        let start = std::time::Instant::now();
+        let _ = derive_kek(&dummy_key, &dummy_salt, &params)?;
+        let duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+
+        results.push(KdfBenchmarkResult {
+            memory_kib,
+            iterations,
+            parallelism,
+            duration_ms,
+            recommended: false,
+        });
+    }
+
+    // Pick the highest memory profile that stays <= 600 ms (preferring 300..=600 ms).
+    if let Some(best_idx) = results
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, r)| (300..=600).contains(&r.duration_ms))
+        .or_else(|| {
+            results
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, r)| r.duration_ms <= 600)
+        })
+        .map(|(i, _)| i)
+    {
+        results[best_idx].recommended = true;
+    } else if let Some(first) = results.first_mut() {
+        first.recommended = true;
+    }
+
+    Ok(results)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

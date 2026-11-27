@@ -1,5 +1,6 @@
 //! `vault-core`: Universal item models, TOTP, password generators, Shamir secret sharing, and in-RAM search.
 
+#![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 pub mod domain;

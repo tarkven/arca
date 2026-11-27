@@ -179,39 +179,41 @@ pub fn split_secret(
 
     // 2. Polynomial generation for each byte
     let m = threshold as usize;
-    let mut shares_bytes = vec![vec![0u8; PAYLOAD_LEN]; total_shares as usize];
+    let mut shares_bytes = Zeroizing::new(vec![0u8; (total_shares as usize) * PAYLOAD_LEN]);
 
     for byte_idx in 0..PAYLOAD_LEN {
         let secret_byte = payload[byte_idx];
-        let mut poly = vec![0u8; m];
+        let mut poly = Zeroizing::new(vec![0u8; m]);
         poly[0] = secret_byte;
         for c in poly.iter_mut().skip(1) {
             *c = OsRng.next_u32() as u8;
         }
 
         // Evaluate at x = 1..=total_shares
-        for (i, share) in shares_bytes.iter_mut().enumerate() {
+        for i in 0..(total_shares as usize) {
             let x = (i + 1) as u8;
             let mut val = 0u8;
             // Horner's method: (((a_{m-1} * x + a_{m-2}) * x + ...) * x + a_0
             for coeff in poly.iter().rev() {
                 val = Gf256::add(GF.mul(val, x), *coeff);
             }
-            share[byte_idx] = val;
+            shares_bytes[i * PAYLOAD_LEN + byte_idx] = val;
         }
     }
 
     // 3. Format into standardized recovery shard strings
     let mut shards = Vec::with_capacity(total_shares as usize);
-    for (i, share) in shares_bytes.into_iter().enumerate() {
+    for i in 0..(total_shares as usize) {
         let mut arr = [0u8; PAYLOAD_LEN];
-        arr.copy_from_slice(&share);
+        let start = i * PAYLOAD_LEN;
+        arr.copy_from_slice(&shares_bytes[start..start + PAYLOAD_LEN]);
         let shard = RecoveryShard {
             index: (i + 1) as u8,
             total: total_shares,
             bytes: arr,
         };
         shards.push(shard.to_shard_string());
+        arr.zeroize();
     }
 
     Ok(shards)
@@ -252,6 +254,13 @@ pub fn reconstruct_secret(
     if shards.len() < 2 {
         return Err(CoreError::Shamir(
             "Distinct recovery shards required; duplicates were provided".to_string(),
+        ));
+    }
+
+    let expected_total = shards[0].total;
+    if !shards.iter().all(|s| s.total == expected_total) {
+        return Err(CoreError::Shamir(
+            "Recovery shards belong to mismatched shard sets (total count differs)".to_string(),
         ));
     }
 

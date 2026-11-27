@@ -120,46 +120,75 @@ pub fn generate_totp(config: &TotpConfig, time_seconds: u64) -> Result<String, C
 /// - `uri`: A standard authenticator QR code URI string.
 ///
 /// # Errors
-/// Returns `CoreError::Totp` if the URI is malformed or missing the secret parameter.
+/// Returns `CoreError::Totp` if the URI is malformed, has invalid parameters,
+/// or is missing a valid Base32 secret.
 pub fn parse_otpauth_uri(uri: &str) -> Result<TotpConfig, CoreError> {
-    if !uri.starts_with("otpauth://totp/") {
+    let trimmed = uri.trim();
+    let parsed = url::Url::parse(trimmed)
+        .map_err(|_| CoreError::Totp("URI must be a valid otpauth://totp/ URL".to_string()))?;
+
+    if !parsed.scheme().eq_ignore_ascii_case("otpauth")
+        || !parsed
+            .host_str()
+            .is_some_and(|h| h.eq_ignore_ascii_case("totp"))
+    {
         return Err(CoreError::Totp(
             "URI must begin with otpauth://totp/".to_string(),
         ));
     }
 
-    let query_str = uri
-        .split_once('?')
-        .map(|(_, q)| q)
-        .ok_or_else(|| CoreError::Totp("Missing query parameters in URI".to_string()))?;
-
     let mut secret = None;
     let mut algorithm = "SHA1".to_string();
-    let mut digits = 6;
-    let mut period = 30;
+    let mut digits = 6u32;
+    let mut period = 30u32;
 
-    for param in query_str.split('&') {
-        if let Some((k, v)) = param.split_once('=') {
-            match k.to_lowercase().as_str() {
-                "secret" => secret = Some(v.to_string()),
-                "algorithm" => algorithm = v.to_uppercase(),
-                "digits" => {
-                    if let Ok(d) = v.parse::<u32>() {
-                        digits = d;
-                    }
+    for (k, v) in parsed.query_pairs() {
+        match k.to_ascii_lowercase().as_str() {
+            "secret" => {
+                if !v.trim().is_empty() {
+                    secret = Some(v.into_owned());
                 }
-                "period" => {
-                    if let Ok(p) = v.parse::<u32>() {
-                        period = p;
-                    }
-                }
-                _ => {}
             }
+            "algorithm" => {
+                let alg = v.to_ascii_uppercase();
+                match alg.as_str() {
+                    "SHA1" | "SHA256" | "SHA512" => algorithm = alg,
+                    _ => {
+                        return Err(CoreError::Totp(format!(
+                            "Unsupported TOTP algorithm: {alg}"
+                        )));
+                    }
+                }
+            }
+            "digits" => {
+                let d = v
+                    .parse::<u32>()
+                    .map_err(|_| CoreError::Totp("Invalid digits parameter in URI".to_string()))?;
+                if !(6..=8).contains(&d) {
+                    return Err(CoreError::Totp(
+                        "TOTP digits must be between 6 and 8".to_string(),
+                    ));
+                }
+                digits = d;
+            }
+            "period" => {
+                let p = v
+                    .parse::<u32>()
+                    .map_err(|_| CoreError::Totp("Invalid period parameter in URI".to_string()))?;
+                if p == 0 || p > 300 {
+                    return Err(CoreError::Totp(
+                        "TOTP period must be between 1 and 300 seconds".to_string(),
+                    ));
+                }
+                period = p;
+            }
+            _ => {}
         }
     }
 
     let secret_str =
         secret.ok_or_else(|| CoreError::Totp("Missing secret parameter in URI".to_string()))?;
+    decode_base32_secret(&secret_str)?;
 
     Ok(TotpConfig {
         secret: secret_str.into(),

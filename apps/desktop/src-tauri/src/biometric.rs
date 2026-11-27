@@ -61,23 +61,24 @@ pub mod windows {
             format!("arca-dpapi-binding:{}", canon.to_string_lossy()).into_bytes()
         }
 
-        /// Prompts the user with the native Windows Hello consent dialog via WinRT UserConsentVerifier.
+        /// Prompts the user with the native Windows Hello consent dialog via WinRT `UserConsentVerifier`.
         /// Decryption is gated behind this check so DPAPI cannot be quietly unwrapped by malware without consent.
         fn verify_windows_hello_consent() -> Result<(), String> {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            use ::windows::core::HSTRING;
+            use ::windows::Security::Credentials::UI::{
+                UserConsentVerificationResult, UserConsentVerifier,
+            };
 
-            let ps_script = r#"$op = [Windows.Security.Credentials.UI.UserConsentVerifier,Windows.Security.Credentials.UI,ContentType=WindowsRuntime]::RequestVerificationAsync('Unlock ARCA Vault'); while ($op.Status -eq 0) { Start-Sleep -Milliseconds 50 }; if ($op.Status -eq 1 -and $op.GetResults() -eq 0) { exit 0 } else { exit 1 }"#;
+            let prompt = HSTRING::from("Unlock ARCA Vault");
+            let op = UserConsentVerifier::RequestVerificationAsync(&prompt).map_err(|e| {
+                format!("Windows Hello is unavailable on this device: {e}. Please unlock with your master passphrase.")
+            })?;
 
-            let status = std::process::Command::new("powershell")
-                .args(["-NoProfile", "-NonInteractive", "-Command", ps_script])
-                .creation_flags(CREATE_NO_WINDOW)
-                .status()
-                .map_err(|e| {
-                    format!("Failed to invoke Windows Hello user consent verifier: {e}")
-                })?;
+            let result = op.get().map_err(|e| {
+                format!("Windows Hello verification failed: {e}. Please unlock with your master passphrase.")
+            })?;
 
-            if status.success() {
+            if result == UserConsentVerificationResult::Verified {
                 Ok(())
             } else {
                 Err("Windows Hello biometric consent was canceled or not verified. Please unlock with your master passphrase.".to_string())
@@ -91,15 +92,19 @@ pub mod windows {
         }
 
         fn enroll(&self, vault_path: &Path, credential_bytes: &[u8]) -> Result<(), String> {
+            let cb_data = u32::try_from(credential_bytes.len())
+                .map_err(|_| "Credential payload exceeds DPAPI maximum size".to_string())?;
             let in_blob = CRYPT_INTEGER_BLOB {
-                cbData: credential_bytes.len() as u32,
-                pbData: credential_bytes.as_ptr() as *mut u8,
+                cbData: cb_data,
+                pbData: credential_bytes.as_ptr().cast_mut(),
             };
 
             let entropy_bytes = Self::entropy(vault_path);
+            let entropy_len = u32::try_from(entropy_bytes.len())
+                .map_err(|_| "Entropy exceeds DPAPI maximum size".to_string())?;
             let entropy_blob = CRYPT_INTEGER_BLOB {
-                cbData: entropy_bytes.len() as u32,
-                pbData: entropy_bytes.as_ptr() as *mut u8,
+                cbData: entropy_len,
+                pbData: entropy_bytes.as_ptr().cast_mut(),
             };
 
             let mut out_blob = CRYPT_INTEGER_BLOB {
@@ -107,6 +112,8 @@ pub mod windows {
                 pbData: std::ptr::null_mut(),
             };
 
+            // SAFETY: `in_blob` and `entropy_blob` point to valid immutable byte slices for the
+            // duration of `CryptProtectData`, and `out_blob` is initialized to receive the output.
             let success = unsafe {
                 CryptProtectData(
                     &in_blob,
@@ -123,10 +130,12 @@ pub mod windows {
                 return Err("Windows DPAPI CryptProtectData failed".to_string());
             }
 
+            // SAFETY: `CryptProtectData` succeeded, so `out_blob.pbData` is a valid `LocalAlloc`
+            // buffer of `out_blob.cbData` bytes that must be freed via `LocalFree`.
             let protected_bytes = unsafe {
                 let slice = std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize);
                 let vec = slice.to_vec();
-                LocalFree(out_blob.pbData as _);
+                LocalFree(out_blob.pbData.cast());
                 vec
             };
 
@@ -149,15 +158,19 @@ pub mod windows {
             let protected_bytes = fs::read(&token_path)
                 .map_err(|e| format!("Failed to read biometric credential token: {e}"))?;
 
+            let cb_data = u32::try_from(protected_bytes.len())
+                .map_err(|_| "Protected credential exceeds DPAPI maximum size".to_string())?;
             let in_blob = CRYPT_INTEGER_BLOB {
-                cbData: protected_bytes.len() as u32,
-                pbData: protected_bytes.as_ptr() as *mut u8,
+                cbData: cb_data,
+                pbData: protected_bytes.as_ptr().cast_mut(),
             };
 
             let entropy_bytes = Self::entropy(vault_path);
+            let entropy_len = u32::try_from(entropy_bytes.len())
+                .map_err(|_| "Entropy exceeds DPAPI maximum size".to_string())?;
             let entropy_blob = CRYPT_INTEGER_BLOB {
-                cbData: entropy_bytes.len() as u32,
-                pbData: entropy_bytes.as_ptr() as *mut u8,
+                cbData: entropy_len,
+                pbData: entropy_bytes.as_ptr().cast_mut(),
             };
 
             let mut out_blob = CRYPT_INTEGER_BLOB {
@@ -165,6 +178,8 @@ pub mod windows {
                 pbData: std::ptr::null_mut(),
             };
 
+            // SAFETY: `in_blob` and `entropy_blob` point to valid immutable byte slices for the
+            // duration of `CryptUnprotectData`, and `out_blob` receives the decrypted buffer.
             let success = unsafe {
                 CryptUnprotectData(
                     &in_blob,
@@ -181,10 +196,12 @@ pub mod windows {
                 return Err("Windows DPAPI authentication failed or access denied".to_string());
             }
 
+            // SAFETY: `CryptUnprotectData` succeeded, so `out_blob.pbData` is a valid `LocalAlloc`
+            // buffer of `out_blob.cbData` bytes that must be freed via `LocalFree`.
             let plaintext_bytes = unsafe {
                 let slice = std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize);
                 let vec = slice.to_vec();
-                LocalFree(out_blob.pbData as _);
+                LocalFree(out_blob.pbData.cast());
                 vec
             };
 
