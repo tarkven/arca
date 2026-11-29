@@ -5,6 +5,12 @@ All notable changes to **ARCA** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-11-29
+
+### Fixed
+- Enabled `custom-protocol` (`tauri/custom-protocol`) in `apps/desktop/src-tauri/Cargo.toml` and `scripts/package-portable.{ps1,sh}` so portable `arca-desktop` release binaries embed `apps/desktop/dist` instead of attempting to connect to `devUrl` (`localhost:1420`).
+- Added a compile-time guard in `arca-desktop` rejecting release builds that omit `custom-protocol`.
+
 ## [1.0.0] - 2026-11-27
 
 ### Security Hardening

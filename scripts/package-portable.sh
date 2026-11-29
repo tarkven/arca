@@ -10,10 +10,15 @@ cd "${ROOT_DIR}"
 
 echo "==> Building Frontend Assets..."
 npm --prefix apps/desktop run build
+if [ ! -f "apps/desktop/dist/index.html" ]; then
+    echo "ERROR: Missing apps/desktop/dist/index.html after frontend build." >&2
+    exit 1
+fi
 npm --prefix apps/browser-ext run build
 
 echo "==> Building ARCA Release Binaries..."
-cargo build --release -p vault-cli -p vault-nmh -p arca-desktop
+cargo build --release -p vault-cli -p vault-nmh
+cargo build --release -p arca-desktop --features custom-protocol
 
 DIST_DIR="${ROOT_DIR}/dist/arca-portable"
 rm -rf "${DIST_DIR}"

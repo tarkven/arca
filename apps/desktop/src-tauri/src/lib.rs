@@ -1,5 +1,10 @@
 //! Core library for the ARCA desktop application.
 
+#[cfg(all(not(debug_assertions), not(feature = "custom-protocol")))]
+compile_error!(
+    "Release builds of arca-desktop must enable `--features custom-protocol` so frontend assets are embedded instead of loading devUrl."
+);
+
 pub mod biometric;
 pub mod clipboard;
 pub mod commands;

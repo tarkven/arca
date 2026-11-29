@@ -9,11 +9,16 @@ Set-Location $RootDir
 Write-Host "==> Building Frontend Assets..." -ForegroundColor Cyan
 npm --prefix apps/desktop run build
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if (-not (Test-Path "apps\desktop\dist\index.html")) {
+    throw "Missing apps\desktop\dist\index.html after frontend build."
+}
 npm --prefix apps/browser-ext run build
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "==> Building ARCA Release Binaries..." -ForegroundColor Cyan
-cargo build --release -p vault-cli -p vault-nmh -p arca-desktop
+cargo build --release -p vault-cli -p vault-nmh
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+cargo build --release -p arca-desktop --features custom-protocol
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $DistDir = Join-Path $RootDir "dist\arca-portable"

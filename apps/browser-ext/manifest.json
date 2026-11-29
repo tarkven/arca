@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ARCA Password Manager",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "100% Free, Zero-Cloud, Portable Password and Universal Secrets Manager",
   "permissions": [
     "nativeMessaging",
