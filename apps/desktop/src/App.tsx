@@ -27,6 +27,7 @@ export const App: React.FC = () => {
     clipboard_clear_seconds: 15,
   });
   const [biometricAvailable, setBiometricAvailable] = useState(false);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [auditReport, setAuditReport] = useState<AuditReport | null>(null);
   const [auditLoading, setAuditLoading] = useState(false);
 
@@ -41,6 +42,20 @@ export const App: React.FC = () => {
     sasCode: string;
   } | null>(null);
 
+  const clearSensitiveState = () => {
+    setIsUnlocked(false);
+    setVaultInfo(null);
+    setItems([]);
+    setSelectedId(null);
+    setSelectedDetail(null);
+    setAuditReport(null);
+    setIsGeneratorOpen(false);
+    setIsSettingsOpen(false);
+    setIsEditorOpen(false);
+    setEditingItem(null);
+    setPendingPairing(null);
+  };
+
   // Load initial settings and biometric status
   useEffect(() => {
     ipc
@@ -49,7 +64,8 @@ export const App: React.FC = () => {
         setSettings(s);
         document.documentElement.setAttribute('data-theme', s.theme);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setSettingsLoaded(true));
 
     ipc
       .biometricIsAvailable()
@@ -58,11 +74,7 @@ export const App: React.FC = () => {
 
     // Listen for backend vault-locked event
     const unlistenLockedPromise = listen('arca://vault-locked', () => {
-      setIsUnlocked(false);
-      setVaultInfo(null);
-      setItems([]);
-      setSelectedId(null);
-      setSelectedDetail(null);
+      clearSensitiveState();
     });
 
     // Listen for browser pairing requests
@@ -78,9 +90,26 @@ export const App: React.FC = () => {
       });
     });
 
+    const verifyLockState = () => {
+      if (document.visibilityState === 'hidden') return;
+      ipc
+        .checkVaultStatus()
+        .then((unlocked) => {
+          if (!unlocked) {
+            clearSensitiveState();
+          }
+        })
+        .catch(() => {});
+    };
+
+    window.addEventListener('focus', verifyLockState);
+    document.addEventListener('visibilitychange', verifyLockState);
+
     return () => {
       unlistenLockedPromise.then((unlisten) => unlisten());
       unlistenPairingPromise.then((unlisten) => unlisten());
+      window.removeEventListener('focus', verifyLockState);
+      document.removeEventListener('visibilitychange', verifyLockState);
     };
   }, []);
 
@@ -205,6 +234,20 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleEmptyTrash = async () => {
+    const confirmed = await confirm(
+      'Permanently purge all trashed items and compact the vault file? This cannot be undone.',
+      {
+        title: 'ARCA - Empty Trash',
+        kind: 'warning',
+      },
+    );
+    if (confirmed) {
+      await ipc.emptyTrash();
+      await refreshItems();
+    }
+  };
+
   const handleToggleFavorite = async (id: string) => {
     const newFav = await ipc.toggleFavorite(id);
     setItems((prev) => prev.map((i) => (i.id === id ? { ...i, is_favorite: newFav } : i)));
@@ -223,6 +266,9 @@ export const App: React.FC = () => {
   }, {});
 
   if (!isUnlocked) {
+    if (!settingsLoaded) {
+      return null;
+    }
     return (
       <LockScreen
         onUnlockSuccess={handleUnlockSuccess}
@@ -287,6 +333,8 @@ export const App: React.FC = () => {
               setIsEditorOpen(true);
             }}
             activeFilterTitle={activeFilter.replace('_', ' ').toUpperCase()}
+            isTrashView={activeFilter === 'trash'}
+            onEmptyTrash={handleEmptyTrash}
           />
 
           {/* Pane 3: Detail Inspector (flex) */}

@@ -10,7 +10,7 @@ import type {
   MergeReport,
   P2pPullResult,
   PairedClient,
-  SshAgentStatus,
+  VaultDiagnosticsReport,
 } from '../types';
 import { ipc } from '../lib/ipc';
 import { humanizeError } from '../lib/errors';
@@ -38,7 +38,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [activeTab, setActiveTab] = useState<
-    'general' | 'security' | 'sync' | 'import' | 'ssh' | 'browsers' | 'shamir'
+    'general' | 'security' | 'sync' | 'import' | 'browsers' | 'shamir'
   >('general');
   const [pairedClients, setPairedClients] = useState<PairedClient[]>([]);
   const [manifestMsg, setManifestMsg] = useState<string | null>(null);
@@ -66,12 +66,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [importReport, setImportReport] = useState<ImportReport | null>(null);
   const [importLoading, setImportLoading] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
-
-  // SSH Agent state
-  const [sshStatus, setSshStatus] = useState<SshAgentStatus | null>(null);
-  const [sshCopied, setSshCopied] = useState(false);
-  const [sshLoading, setSshLoading] = useState(false);
-  const [sshError, setSshError] = useState<string | null>(null);
 
   // General settings state
   const [theme, setTheme] = useState(settings.theme);
@@ -115,8 +109,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // Biometric enrollment state
   const [bioPass, setBioPass] = useState('');
+  const [bioEnrolled, setBioEnrolled] = useState(false);
+  const [bioLoading, setBioLoading] = useState(false);
   const [bioSuccess, setBioSuccess] = useState(false);
   const [bioError, setBioError] = useState<string | null>(null);
+
+  // Windows shortcuts & vault diagnostics state
+  const [startMenuExists, setStartMenuExists] = useState(false);
+  const [desktopShortcutExists, setDesktopShortcutExists] = useState(false);
+  const [shortcutStatusMsg, setShortcutStatusMsg] = useState<string | null>(null);
+  const [diagReport, setDiagReport] = useState<VaultDiagnosticsReport | null>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+  const [diagError, setDiagError] = useState<string | null>(null);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -124,6 +128,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
     if (isOpen) {
       if (!dialog.open) dialog.showModal();
+      if (biometricAvailable) {
+        ipc.biometricHasEnrollment().then(setBioEnrolled).catch(() => {});
+      }
+      if (navigator.userAgent.includes('Windows')) {
+        ipc.manageWindowsShortcut('start_menu', 'status').then(setStartMenuExists).catch(() => {});
+        ipc.manageWindowsShortcut('desktop', 'status').then(setDesktopShortcutExists).catch(() => {});
+      }
     } else {
       if (dialog.open) dialog.close();
       setShards([]);
@@ -131,9 +142,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setConfirmPass('');
       setKdfCurrentPass('');
       setBioPass('');
+      setBioError(null);
       setOtherVaultPass('');
     }
-  }, [isOpen]);
+  }, [isOpen, biometricAvailable]);
 
   const handleSaveGeneral = async () => {
     await onSaveSettings({
@@ -242,13 +254,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleEnrollBio = async (e: React.FormEvent) => {
     e.preventDefault();
     setBioError(null);
+    setBioSuccess(false);
+    if (!bioPass) {
+      setBioError('Enter your current Master Passphrase to verify and enroll Windows Hello.');
+      return;
+    }
+    setBioLoading(true);
     try {
       await onEnrollBiometric(bioPass);
+      const enrolled = await ipc.biometricHasEnrollment().catch(() => true);
+      setBioEnrolled(enrolled);
       setBioSuccess(true);
       setBioPass('');
-      setTimeout(() => setBioSuccess(false), 3000);
     } catch (err: unknown) {
       setBioError(humanizeError(err));
+    } finally {
+      setBioLoading(false);
+    }
+  };
+
+  const handleClearBio = async () => {
+    setBioError(null);
+    setBioSuccess(false);
+    setBioLoading(true);
+    try {
+      await ipc.biometricClear();
+      setBioEnrolled(false);
+    } catch (err: unknown) {
+      setBioError(humanizeError(err));
+    } finally {
+      setBioLoading(false);
     }
   };
 
@@ -282,7 +317,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Tab Switcher */}
         <div style={{ display: 'flex', borderBottom: '1px solid var(--border-subtle)', background: 'var(--bg-list)', overflowX: 'auto' }}>
-          {(['general', 'security', 'sync', 'import', 'ssh', 'browsers', 'shamir'] as const).map((t) => (
+          {(['general', 'security', 'sync', 'import', 'browsers', 'shamir'] as const).map((t) => (
             <button
               key={t}
               type="button"
@@ -291,8 +326,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 if (t === 'browsers') {
                   ipc.getPairedClients().then(setPairedClients).catch(() => {});
                   ipc.getBrowserIntegrationInfo().then(setBrowserInfo).catch(() => {});
-                } else if (t === 'ssh') {
-                  ipc.getSshAgentStatus().then(setSshStatus).catch(() => {});
                 }
               }}
               style={{
@@ -306,7 +339,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 whiteSpace: 'nowrap',
               }}
             >
-              {t === 'shamir' ? 'M-of-N' : t === 'ssh' ? 'SSH Agent' : t === 'sync' ? 'Merge / Sync' : t}
+              {t === 'shamir' ? 'M-of-N' : t === 'sync' ? 'Merge / Sync' : t}
             </button>
           ))}
         </div>
@@ -390,7 +423,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div>
                   <div style={{ fontSize: '12px', fontWeight: 500 }}>Minimize to System Tray on Close</div>
                   <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                    Keeps Quick Search, Browser Bridge, and SSH Agent alive until locked or quit.
+                    Keeps Quick Search and the Browser Bridge alive until locked or quit.
                   </div>
                 </div>
                 <input
@@ -443,6 +476,82 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
                 {shortcutMsg && <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{shortcutMsg}</span>}
               </div>
+
+              {navigator.userAgent.includes('Windows') && (
+                <div
+                  style={{
+                    borderTop: '1px solid var(--border-subtle)',
+                    paddingTop: '12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px',
+                  }}
+                >
+                  <div style={{ fontSize: '12px', fontWeight: 600 }}>Windows Search &amp; Shortcuts</div>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                    Add ARCA to your Start Menu so Windows Search finds it even in portable mode.
+                  </div>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setShortcutStatusMsg(null);
+                        try {
+                          const exists = await ipc.manageWindowsShortcut(
+                            'start_menu',
+                            startMenuExists ? 'remove' : 'create',
+                          );
+                          setStartMenuExists(exists);
+                          setShortcutStatusMsg(
+                            exists ? 'Added ARCA to Windows Start Menu.' : 'Removed ARCA from Windows Start Menu.',
+                          );
+                        } catch (err: unknown) {
+                          setShortcutStatusMsg(humanizeError(err));
+                        }
+                      }}
+                      style={{
+                        padding: '7px 12px',
+                        border: '1px solid var(--border-subtle)',
+                        borderRadius: 'var(--radius-sm)',
+                        fontSize: '11px',
+                        fontWeight: 500,
+                      }}
+                    >
+                      {startMenuExists ? 'Remove from Start Menu' : 'Add ARCA to Start Menu'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setShortcutStatusMsg(null);
+                        try {
+                          const exists = await ipc.manageWindowsShortcut(
+                            'desktop',
+                            desktopShortcutExists ? 'remove' : 'create',
+                          );
+                          setDesktopShortcutExists(exists);
+                          setShortcutStatusMsg(
+                            exists ? 'Added Desktop shortcut.' : 'Removed Desktop shortcut.',
+                          );
+                        } catch (err: unknown) {
+                          setShortcutStatusMsg(humanizeError(err));
+                        }
+                      }}
+                      style={{
+                        padding: '7px 12px',
+                        border: '1px solid var(--border-subtle)',
+                        borderRadius: 'var(--radius-sm)',
+                        fontSize: '11px',
+                        fontWeight: 500,
+                      }}
+                    >
+                      {desktopShortcutExists ? 'Remove Desktop Shortcut' : 'Add Desktop Shortcut'}
+                    </button>
+                  </div>
+                  {shortcutStatusMsg && (
+                    <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{shortcutStatusMsg}</div>
+                  )}
+                </div>
+              )}
 
               <button
                 type="button"
@@ -543,17 +652,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     paddingTop: '16px',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Fingerprint size={16} />
-                    <span style={{ fontSize: '12px', fontWeight: 600 }}>Windows Hello / Biometric Unlock</span>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <Fingerprint size={16} />
+                      <span style={{ fontSize: '12px', fontWeight: 600 }}>Windows Hello / Biometric Unlock</span>
+                    </div>
+                    {bioEnrolled && (
+                      <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--status-success)' }}>
+                        Enrolled
+                      </span>
+                    )}
                   </div>
                   <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                    Wraps the unlock credential with user-scoped DPAPI bound to this PC.
+                    Wraps the unlock credential with user-scoped DPAPI gated by Windows Hello on this PC.
                   </div>
 
                   {bioSuccess && (
                     <div style={{ padding: '8px', background: 'rgba(21,128,61,0.1)', color: 'var(--status-success)', fontSize: '12px', borderRadius: 'var(--radius-sm)' }}>
-                      Biometric unlock enrolled for this device!
+                      Windows Hello biometric unlock is now active for this vault on this device.
                     </div>
                   )}
                   {bioError && (
@@ -562,35 +678,60 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   )}
 
-                  <input
-                    type="password"
-                    placeholder="Enter current Master Passphrase to enroll"
-                    value={bioPass}
-                    onChange={(e) => setBioPass(e.target.value)}
-                    style={{
-                      padding: '8px 10px',
-                      borderRadius: 'var(--radius-sm)',
-                      border: '1px solid var(--border-subtle)',
-                      background: 'var(--bg-list)',
-                      fontSize: '12px',
-                    }}
-                  />
-                  <button
-                    type="submit"
-                    style={{
-                      padding: '8px 12px',
-                      border: '1px solid var(--border-subtle)',
-                      borderRadius: 'var(--radius-sm)',
-                      fontSize: '12px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '6px',
-                    }}
-                  >
-                    <Fingerprint size={14} />
-                    <span>Enroll Device Biometric</span>
-                  </button>
+                  {bioEnrolled ? (
+                    <button
+                      type="button"
+                      disabled={bioLoading}
+                      onClick={handleClearBio}
+                      style={{
+                        padding: '8px 12px',
+                        border: '1px solid var(--border-subtle)',
+                        borderRadius: 'var(--radius-sm)',
+                        fontSize: '12px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '6px',
+                        color: 'var(--status-danger)',
+                      }}
+                    >
+                      <Trash2 size={14} />
+                      <span>{bioLoading ? 'Removing...' : 'Disable Windows Hello Unlock'}</span>
+                    </button>
+                  ) : (
+                    <>
+                      <input
+                        type="password"
+                        placeholder="Enter current Master Passphrase to enroll"
+                        value={bioPass}
+                        onChange={(e) => setBioPass(e.target.value)}
+                        style={{
+                          padding: '8px 10px',
+                          borderRadius: 'var(--radius-sm)',
+                          border: '1px solid var(--border-subtle)',
+                          background: 'var(--bg-list)',
+                          fontSize: '12px',
+                        }}
+                      />
+                      <button
+                        type="submit"
+                        disabled={bioLoading}
+                        style={{
+                          padding: '8px 12px',
+                          border: '1px solid var(--border-subtle)',
+                          borderRadius: 'var(--radius-sm)',
+                          fontSize: '12px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '6px',
+                        }}
+                      >
+                        <Fingerprint size={14} />
+                        <span>{bioLoading ? 'Verifying Windows Hello...' : 'Enable Windows Biometric'}</span>
+                      </button>
+                    </>
+                  )}
                 </form>
               )}
 
@@ -737,6 +878,80 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
                       ))}
                     </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Vault Diagnostics / Verify Integrity */}
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px',
+                  borderTop: '1px solid var(--border-subtle)',
+                  paddingTop: '16px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <div style={{ fontSize: '12px', fontWeight: 600 }}>Vault Diagnostics &amp; Integrity</div>
+                    <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                      Verify 64 KiB extent alignment, BLAKE3 disk checksum, and CBOR structure.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={diagLoading}
+                    onClick={async () => {
+                      setDiagLoading(true);
+                      setDiagError(null);
+                      try {
+                        const rep = await ipc.verifyVaultIntegrity();
+                        setDiagReport(rep);
+                      } catch (err: unknown) {
+                        setDiagError(humanizeError(err));
+                      } finally {
+                        setDiagLoading(false);
+                      }
+                    }}
+                    style={{
+                      padding: '6px 12px',
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: 'var(--radius-sm)',
+                      fontSize: '11px',
+                      fontWeight: 500,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {diagLoading ? 'Verifying...' : 'Verify Integrity'}
+                  </button>
+                </div>
+
+                {diagError && (
+                  <div style={{ padding: '8px', background: 'rgba(220,38,38,0.1)', color: 'var(--status-danger)', fontSize: '11px', borderRadius: 'var(--radius-sm)' }}>
+                    {diagError}
+                  </div>
+                )}
+
+                {diagReport && (
+                  <div
+                    style={{
+                      padding: '10px',
+                      borderRadius: 'var(--radius-sm)',
+                      border: '1px solid var(--border-subtle)',
+                      background: 'var(--bg-list)',
+                      fontSize: '11px',
+                      display: 'grid',
+                      gridTemplateColumns: '1fr 1fr',
+                      gap: '6px',
+                    }}
+                  >
+                    <div>Size: <strong className="font-mono">{(diagReport.file_size_bytes / 1024).toFixed(1)} KiB</strong></div>
+                    <div>64 KiB Aligned: <strong>{diagReport.extent_aligned ? 'OK' : 'Mismatch'}</strong></div>
+                    <div>BLAKE3 Disk Match: <strong>{diagReport.checksum_matches_disk ? 'Verified' : 'Changed'}</strong></div>
+                    <div>CBOR Round-Trip: <strong>{diagReport.cbor_roundtrip_ok ? 'OK' : 'Failed'}</strong></div>
+                    <div>Items / Trash: <strong>{diagReport.total_items} / {diagReport.trashed_items}</strong></div>
+                    <div>Files / KDF: <strong>{diagReport.attachment_count} / {diagReport.kdf_memory_kib / 1024} MiB</strong></div>
                   </div>
                 )}
               </div>
@@ -1190,131 +1405,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       Warnings: {importReport.warnings.join(', ')}
                     </div>
                   )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {activeTab === 'ssh' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <div>
-                <h4 style={{ fontSize: '13px', fontWeight: 600, margin: '0 0 4px 0' }}>RAM-Only OpenSSH Agent</h4>
-                <p style={{ fontSize: '11px', color: 'var(--text-secondary)', margin: 0 }}>
-                  Exposes unlocked Ed25519 developer SSH keys to Git and SSH clients over local IPC.
-                  Zero private keys are ever stored on disk.
-                </p>
-              </div>
-
-              <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-list)', cursor: 'pointer' }}>
-                <div>
-                  <div style={{ fontSize: '12px', fontWeight: 500 }}>Auto-start SSH Agent on unlock</div>
-                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                    Automatically loads enabled Ed25519 keys when unlocking and wipes them on lock or Win+L.
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.auto_start_ssh_agent ?? false}
-                  onChange={async (e) => {
-                    await onSaveSettings({
-                      ...settings,
-                      auto_start_ssh_agent: e.target.checked,
-                    });
-                  }}
-                />
-              </label>
-
-              {sshStatus && (
-                <div style={{ padding: '12px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-list)', border: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: '12px', fontWeight: 600 }}>Agent Status:</span>
-                    <span style={{ fontSize: '11px', fontWeight: 600, color: sshStatus.is_running ? '#10b981' : (sshStatus.is_unlocked ? 'var(--text-secondary)' : '#ef4444') }}>
-                      {sshStatus.is_running
-                        ? `Running (${sshStatus.key_count} key(s) in RAM)`
-                        : (sshStatus.is_unlocked ? `Stopped (${sshStatus.key_count} key(s) available)` : 'Locked (Zeroized)')}
-                    </span>
-                  </div>
-
-                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                    <button
-                      type="button"
-                      disabled={sshLoading || !sshStatus.is_unlocked}
-                      onClick={async () => {
-                        setSshLoading(true);
-                        setSshError(null);
-                        try {
-                          if (sshStatus.is_running) {
-                            const status = await ipc.stopSshAgent();
-                            setSshStatus(status);
-                          } else {
-                            const status = await ipc.startSshAgent();
-                            setSshStatus(status);
-                          }
-                        } catch (err: unknown) {
-                          setSshError(humanizeError(err));
-                        } finally {
-                          setSshLoading(false);
-                        }
-                      }}
-                      style={{
-                        padding: '7px 12px',
-                        borderRadius: 'var(--radius-sm)',
-                        border: 'none',
-                        background: sshStatus.is_running ? '#ef4444' : 'var(--accent)',
-                        color: 'white',
-                        fontSize: '11px',
-                        fontWeight: 600,
-                        cursor: sshLoading || !sshStatus.is_unlocked ? 'not-allowed' : 'pointer',
-                        opacity: sshLoading || !sshStatus.is_unlocked ? 0.6 : 1,
-                      }}
-                    >
-                      {sshLoading
-                        ? 'Updating...'
-                        : sshStatus.is_running
-                        ? 'Stop SSH Agent'
-                        : 'Start SSH Agent'}
-                    </button>
-                    {sshStatus.is_running && (
-                      <span style={{ fontSize: '11px', color: '#10b981', fontWeight: 500 }}>
-                        ● Daemon active on local IPC
-                      </span>
-                    )}
-                  </div>
-
-                  {sshError && (
-                    <div style={{ padding: '8px', borderRadius: 'var(--radius-sm)', background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444', fontSize: '11px' }}>
-                      {sshError}
-                    </div>
-                  )}
-
-                  <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
-                    Socket / Named Pipe:
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px' }}>
-                      <code style={{ flex: 1, padding: '4px 6px', background: 'var(--bg-hover)', borderRadius: '4px', fontSize: '10px' }}>
-                        {sshStatus.pipe_or_socket}
-                      </code>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard.writeText(sshStatus.pipe_or_socket);
-                          setSshCopied(true);
-                          setTimeout(() => setSshCopied(false), 2000);
-                        }}
-                        style={{ padding: '4px 8px', fontSize: '10px', background: 'var(--bg-hover)', border: '1px solid var(--border-subtle)', borderRadius: '4px', cursor: 'pointer' }}
-                      >
-                        {sshCopied ? 'Copied' : 'Copy'}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div style={{ marginTop: '4px', fontSize: '11px', color: 'var(--text-muted)' }}>
-                    To configure in your shell:
-                    <pre style={{ margin: '4px 0 0 0', padding: '6px', background: 'var(--bg-hover)', borderRadius: '4px', fontSize: '10px', overflowX: 'auto' }}>
-                      {window.navigator.userAgent.includes('Windows')
-                        ? `$env:SSH_AUTH_SOCK = "${sshStatus.pipe_or_socket}"`
-                        : `export SSH_AUTH_SOCK="${sshStatus.pipe_or_socket}"`}
-                    </pre>
-                  </div>
                 </div>
               )}
             </div>

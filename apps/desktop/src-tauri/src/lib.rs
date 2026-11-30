@@ -116,6 +116,7 @@ pub fn run() {
 
             let shared_state = Arc::new(state);
             ipc_server::start_ipc_server(app.handle().clone(), Arc::clone(&shared_state));
+            session_lock::start_idle_watchdog(app.handle().clone(), Arc::clone(&shared_state));
             session_lock::start_session_lock_monitor(app.handle().clone(), shared_state);
             Ok(())
         })
@@ -145,6 +146,7 @@ pub fn run() {
             delete_item,
             restore_item,
             purge_item,
+            empty_trash,
             toggle_favorite,
             upsert_item,
             generate_password,
@@ -155,6 +157,8 @@ pub fn run() {
             get_settings,
             save_settings,
             biometric_is_available,
+            biometric_has_enrollment,
+            biometric_clear,
             biometric_enroll,
             biometric_unlock,
             attach_file,
@@ -165,9 +169,6 @@ pub fn run() {
             reject_pairing,
             install_native_manifest,
             uninstall_native_manifest,
-            get_ssh_agent_status,
-            start_ssh_agent,
-            stop_ssh_agent,
             merge_vault,
             import_data,
             import_data_file,
@@ -183,6 +184,10 @@ pub fn run() {
             audit_vault,
             generate_recovery_sheet_data,
             export_recovery_sheet_html,
+            render_recovery_sheet_html_cmd,
+            recover_vault_with_shards,
+            verify_vault_integrity,
+            manage_windows_shortcut,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ARCA desktop application");

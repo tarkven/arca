@@ -5,6 +5,33 @@
 
 use crate::state::AppState;
 use std::sync::Arc;
+use std::time::Duration;
+use tauri::Emitter;
+
+/// Checks if the current session has exceeded its idle timeout; if so, locks and zeroizes RAM.
+/// Returns `true` if an active session was locked by this call.
+pub fn check_and_lock_if_expired(state: &AppState) -> bool {
+    let mut guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(session) = guard.as_ref() {
+        if session.is_expired() {
+            *guard = None;
+            return true;
+        }
+    }
+    false
+}
+
+/// Starts a background idle-watchdog task polling every 5 seconds.
+/// When `auto_lock_minutes` elapses, locks & zeroizes RAM and broadcasts `arca://vault-locked`
+/// to all Tauri windows (`main` and `quick-search`).
+pub fn start_idle_watchdog(app_handle: tauri::AppHandle, state: Arc<AppState>) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(5));
+        if check_and_lock_if_expired(&state) {
+            let _ = app_handle.emit("arca://vault-locked", ());
+        }
+    });
+}
 
 /// Starts the background OS session-lock & suspend monitor.
 pub fn start_session_lock_monitor(app_handle: tauri::AppHandle, state: Arc<AppState>) {

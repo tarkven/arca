@@ -10,6 +10,8 @@ interface ItemListProps {
   onSearchChange: (query: string) => void;
   onNewItem: () => void;
   activeFilterTitle: string;
+  isTrashView?: boolean;
+  onEmptyTrash?: () => void;
 }
 
 export const ItemList: React.FC<ItemListProps> = ({
@@ -20,6 +22,8 @@ export const ItemList: React.FC<ItemListProps> = ({
   onSearchChange,
   onNewItem,
   activeFilterTitle,
+  isTrashView,
+  onEmptyTrash,
 }) => {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const listContainerRef = useRef<HTMLDivElement>(null);
@@ -76,28 +80,48 @@ export const ItemList: React.FC<ItemListProps> = ({
           gap: '8px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
           <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>
             {activeFilterTitle}
           </span>
-          <button
-            type="button"
-            onClick={onNewItem}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '4px',
-              padding: '4px 8px',
-              background: 'var(--accent)',
-              color: 'var(--accent-fg)',
-              borderRadius: 'var(--radius-sm)',
-              fontSize: '11px',
-              fontWeight: 500,
-            }}
-          >
-            <Plus size={12} strokeWidth={2} />
-            <span>New</span>
-          </button>
+          {isTrashView && items.length > 0 && onEmptyTrash ? (
+            <button
+              type="button"
+              onClick={onEmptyTrash}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
+                padding: '4px 8px',
+                background: 'var(--status-danger)',
+                color: '#ffffff',
+                borderRadius: 'var(--radius-sm)',
+                fontSize: '11px',
+                fontWeight: 500,
+              }}
+            >
+              <span>Empty Trash</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onNewItem}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
+                padding: '4px 8px',
+                background: 'var(--accent)',
+                color: 'var(--accent-fg)',
+                borderRadius: 'var(--radius-sm)',
+                fontSize: '11px',
+                fontWeight: 500,
+              }}
+            >
+              <Plus size={12} strokeWidth={2} />
+              <span>New</span>
+            </button>
+          )}
         </div>
 
         {/* Search input */}

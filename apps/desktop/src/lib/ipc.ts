@@ -15,10 +15,10 @@ import type {
   PasswordGenResult,
   PasswordStrengthResult,
   RecoverySheetData,
-  SshAgentStatus,
   SshKeyGenResult,
   TotpSnapshot,
   UpsertItemRequest,
+  VaultDiagnosticsReport,
   VaultInfo,
 } from '../types';
 
@@ -55,6 +55,7 @@ export const ipc = {
   deleteItem: (id: string): Promise<void> => invoke('delete_item', { id }),
   restoreItem: (id: string): Promise<void> => invoke('restore_item', { id }),
   purgeItem: (id: string): Promise<void> => invoke('purge_item', { id }),
+  emptyTrash: (): Promise<number> => invoke('empty_trash'),
   toggleFavorite: (id: string): Promise<boolean> => invoke('toggle_favorite', { id }),
 
   generatePassword: (req: {
@@ -86,6 +87,9 @@ export const ipc = {
   saveSettings: (settings: AppSettings): Promise<void> => invoke('save_settings', { settings }),
 
   biometricIsAvailable: (): Promise<boolean> => invoke('biometric_is_available'),
+  biometricHasEnrollment: (vaultPath?: string): Promise<boolean> =>
+    invoke('biometric_has_enrollment', { vaultPath }),
+  biometricClear: (): Promise<void> => invoke('biometric_clear'),
   biometricEnroll: (password: string): Promise<void> => invoke('biometric_enroll', { password }),
   biometricUnlock: (vaultPath: string): Promise<VaultInfo> => invoke('biometric_unlock', { vaultPath }),
 
@@ -103,9 +107,6 @@ export const ipc = {
   uninstallNativeManifest: (browser: string): Promise<void> =>
     invoke('uninstall_native_manifest', { browser }),
 
-  getSshAgentStatus: (): Promise<SshAgentStatus> => invoke('get_ssh_agent_status'),
-  startSshAgent: (): Promise<SshAgentStatus> => invoke('start_ssh_agent'),
-  stopSshAgent: (): Promise<SshAgentStatus> => invoke('stop_ssh_agent'),
   mergeVault: (
     otherVaultPath: string,
     otherPassword?: string,
@@ -146,4 +147,19 @@ export const ipc = {
     total: number,
     shards: string[],
   ): Promise<void> => invoke('export_recovery_sheet_html', { path, threshold, total, shards }),
+  renderRecoverySheetHtml: (
+    threshold: number,
+    total: number,
+    shards: string[],
+  ): Promise<string> => invoke('render_recovery_sheet_html_cmd', { threshold, total, shards }),
+  recoverVaultWithShards: (
+    vaultPath: string,
+    shards: string[],
+    newPassword: string,
+  ): Promise<VaultInfo> => invoke('recover_vault_with_shards', { vaultPath, shards, newPassword }),
+  verifyVaultIntegrity: (): Promise<VaultDiagnosticsReport> => invoke('verify_vault_integrity'),
+  manageWindowsShortcut: (
+    target: 'start_menu' | 'desktop',
+    action: 'status' | 'create' | 'remove',
+  ): Promise<boolean> => invoke('manage_windows_shortcut', { target, action }),
 };

@@ -6,8 +6,8 @@
 use proptest::prelude::*;
 use vault_core::{
     import::{import_bitwarden_json, import_chrome_csv, import_generic_csv},
-    match_login_domain, parse_otpauth_uri, reconstruct_secret, InMemorySshAgent, MatchType,
-    RecoveryShard, VaultDocument,
+    match_login_domain, parse_otpauth_uri, reconstruct_secret, MatchType, RecoveryShard,
+    VaultDocument,
 };
 
 proptest! {
@@ -48,12 +48,6 @@ proptest! {
             _ => MatchType::Regex,
         };
         let _ = match_login_domain(&page_url, &cred_uri, match_type);
-    }
-
-    #[test]
-    fn fuzz_ssh_agent_handle_message(frame in prop::collection::vec(any::<u8>(), 0..2048)) {
-        let agent = InMemorySshAgent::new();
-        let _ = agent.handle_message(&frame);
     }
 
     #[test]

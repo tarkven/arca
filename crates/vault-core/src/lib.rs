@@ -15,7 +15,6 @@ pub mod recovery_sheet;
 pub mod search;
 pub mod secret;
 pub mod shamir;
-pub mod ssh_agent;
 pub mod totp;
 
 pub use audit::{
@@ -45,5 +44,4 @@ pub use recovery_sheet::{render_recovery_sheet_html, render_shard_svg};
 pub use search::search_vault;
 pub use secret::{SecretBytes, SecretString};
 pub use shamir::{reconstruct_secret, split_secret, RecoveryShard};
-pub use ssh_agent::{InMemorySshAgent, SshAgentKey};
 pub use totp::{generate_totp, parse_otpauth_uri, remaining_seconds};

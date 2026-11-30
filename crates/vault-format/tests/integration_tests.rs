@@ -313,3 +313,46 @@ fn test_atomic_write_zero_window_durability() {
     let unlocked_backup = VaultContainer::unlock(&backup_bytes, password, None).unwrap();
     assert_eq!(unlocked_backup.plaintext.as_slice(), v1_data);
 }
+
+#[test]
+fn test_vault_compaction_on_payload_shrink() {
+    let dir = tempdir().unwrap();
+    let vault_path = dir.path().join("compact.vlt");
+    let password = b"CompactionPass!";
+    let params = KdfParams::test_params();
+
+    let small_payload = b"baseline-small-vault";
+    let baseline_bytes =
+        VaultContainer::create_single(password, None, small_payload, &params).unwrap();
+    atomic_write_vault(&vault_path, &baseline_bytes).unwrap();
+    let baseline_size = fs::metadata(&vault_path).unwrap().len();
+
+    // Grow vault with a ~2 MiB payload (simulating a SecureFile attachment)
+    let unlocked_1 = VaultContainer::unlock(&baseline_bytes, password, None).unwrap();
+    let large_payload = vec![0xABu8; 2 * 1024 * 1024];
+    let grown_bytes =
+        VaultContainer::save_to_file(&unlocked_1, &large_payload, &vault_path, &baseline_bytes)
+            .unwrap();
+    let grown_size = fs::metadata(&vault_path).unwrap().len();
+    assert!(
+        grown_size > 2 * 1024 * 1024,
+        "Grown vault should exceed 2 MiB, got {grown_size}"
+    );
+
+    // Purge large payload and save small baseline payload again
+    let unlocked_2 = VaultContainer::unlock(&grown_bytes, password, None).unwrap();
+    assert_eq!(unlocked_2.plaintext.as_slice(), large_payload.as_slice());
+    let compacted_bytes =
+        VaultContainer::save_to_file(&unlocked_2, small_payload, &vault_path, &grown_bytes)
+            .unwrap();
+    let compacted_size = fs::metadata(&vault_path).unwrap().len();
+
+    assert_eq!(
+        compacted_size, baseline_size,
+        "Compacted .vlt size ({compacted_size}) must shrink back to baseline ({baseline_size})"
+    );
+    assert_eq!((compacted_size as usize - 4096) % 65_536, 0);
+
+    let unlocked_3 = VaultContainer::unlock(&compacted_bytes, password, None).unwrap();
+    assert_eq!(unlocked_3.plaintext.as_slice(), small_payload);
+}

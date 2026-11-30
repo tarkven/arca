@@ -193,7 +193,6 @@ fn test_desktop_settings_persistence() {
         screen_capture_protection: true,
         minimize_to_tray: true,
         quick_search_shortcut: "Ctrl+Shift+Space".to_string(),
-        auto_start_ssh_agent: false,
     };
 
     let json = serde_json::to_string_pretty(&settings).expect("json");
@@ -232,7 +231,6 @@ fn test_desktop_paired_clients_persistence() {
         screen_capture_protection: true,
         minimize_to_tray: false,
         quick_search_shortcut: "Ctrl+Alt+K".to_string(),
-        auto_start_ssh_agent: true,
     };
 
     let json = serde_json::to_string(&settings).expect("serialize");
@@ -293,24 +291,10 @@ fn test_kdf_upgrade_updates_header_and_unlocks() {
 }
 
 #[test]
-fn test_auto_start_ssh_agent_and_audit_zero_leak() {
-    use crate::commands::start_ssh_agent_internal;
-
+fn test_audit_zero_leak_and_lock() {
     let dir = tempdir().expect("tempdir");
-    let vault_path = dir.path().join("ssh_audit.vlt");
+    let vault_path = dir.path().join("audit_lock.vlt");
     let mut doc = VaultDocument::new();
-
-    let keypair = vault_core::generate_ed25519_ssh_key("auto-ssh@arca.local");
-    let mut dev = DevSecretData::default();
-    dev.ssh_keys.push(vault_core::model::dev::SshKeyCredential {
-        key_type: "ed25519".to_string(),
-        private_key: keypair.private_key,
-        public_key: keypair.public_key,
-        passphrase: None,
-        fingerprint: keypair.fingerprint,
-        ssh_agent_enabled: true,
-    });
-    doc.add_item(VaultItem::new("Dev SSH", ItemData::DevSecret(dev)));
 
     doc.add_item(VaultItem::new(
         "Weak Login",
@@ -339,10 +323,7 @@ fn test_auto_start_ssh_agent_and_audit_zero_leak() {
         ));
     }
 
-    let status = start_ssh_agent_internal(&state).expect("start ssh agent");
-    assert!(status.is_running);
-    assert_eq!(status.key_count, 1);
-
+    assert!(state.is_unlocked());
     state.lock();
     assert!(!state.is_unlocked());
 
@@ -350,4 +331,34 @@ fn test_auto_start_ssh_agent_and_audit_zero_leak() {
     assert_eq!(report.summary.weak_count, 1);
     let json = serde_json::to_string(&report).expect("json");
     assert!(!json.contains("123456"));
+}
+
+#[test]
+fn test_idle_watchdog_locks_expired_session() {
+    let dir = tempdir().expect("tempdir");
+    let vault_path = dir.path().join("watchdog.vlt");
+    let doc = VaultDocument::new();
+    let payload = doc.to_cbor().expect("cbor");
+    let kdf_params = KdfParams::test_params();
+    let container_bytes =
+        VaultContainer::create_single(b"pass", None, &payload, &kdf_params).expect("create");
+    let unlocked = VaultContainer::unlock(&container_bytes, b"pass", None).expect("unlock");
+
+    let state = AppState::new();
+    {
+        let mut guard = state.session.lock().expect("lock");
+        *guard = Some(UnlockedSession::new(
+            unlocked,
+            container_bytes,
+            doc,
+            vault_path,
+            Duration::from_secs(0),
+        ));
+    }
+
+    // Expired session should be locked by check_and_lock_if_expired
+    assert!(crate::session_lock::check_and_lock_if_expired(&state));
+    assert!(!state.is_unlocked());
+    // Calling again on already-locked state returns false
+    assert!(!crate::session_lock::check_and_lock_if_expired(&state));
 }

@@ -19,10 +19,20 @@ export const RecoverySheetPreview: React.FC<RecoverySheetPreviewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const printIframeRef = React.useRef<HTMLIFrameElement | null>(null);
 
-  // Scrub recovery shard state from React memory on unmount
+  const cleanupPrintIframe = () => {
+    if (printIframeRef.current) {
+      printIframeRef.current.srcdoc = '';
+      printIframeRef.current.remove();
+      printIframeRef.current = null;
+    }
+  };
+
+  // Scrub recovery shard state and any hidden print iframe from React memory on unmount
   useEffect(() => {
     return () => {
+      cleanupPrintIframe();
       setSheet(null);
     };
   }, []);
@@ -65,8 +75,50 @@ export const RecoverySheetPreview: React.FC<RecoverySheetPreviewProps> = ({
     }
   };
 
-  const handleDirectPrint = () => {
-    window.print();
+  const handleDirectPrint = async () => {
+    if (!sheet) return;
+    setError(null);
+    setStatusMsg(null);
+    cleanupPrintIframe();
+    try {
+      const html = await ipc.renderRecoverySheetHtml(
+        sheet.threshold,
+        sheet.total,
+        sheet.shards.map((s) => s.shard_string),
+      );
+      const iframe = document.createElement('iframe');
+      iframe.setAttribute('sandbox', 'allow-same-origin allow-modals');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      iframe.style.visibility = 'hidden';
+      printIframeRef.current = iframe;
+
+      iframe.onload = () => {
+        const win = iframe.contentWindow;
+        if (!win) {
+          cleanupPrintIframe();
+          setError('Unable to initialize print frame.');
+          return;
+        }
+        const onAfterPrint = () => {
+          win.removeEventListener('afterprint', onAfterPrint);
+          cleanupPrintIframe();
+        };
+        win.addEventListener('afterprint', onAfterPrint);
+        win.focus();
+        win.print();
+      };
+
+      iframe.srcdoc = html;
+      document.body.appendChild(iframe);
+    } catch (err: unknown) {
+      cleanupPrintIframe();
+      setError(humanizeError(err));
+    }
   };
 
   return (

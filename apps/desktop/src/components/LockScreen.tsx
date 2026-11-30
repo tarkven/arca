@@ -3,6 +3,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { Eye, EyeOff, Fingerprint, Folder, Lock, Shield } from './Icon';
 import { OnboardingWizard } from './OnboardingWizard';
 import { humanizeError } from '../lib/errors';
+import { ipc } from '../lib/ipc';
 import type { VaultInfo } from '../types';
 
 interface LockScreenProps {
@@ -22,6 +23,10 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   onUnlock,
 }) => {
   const [showWizard, setShowWizard] = useState(!lastVaultPath);
+  const [showRecover, setShowRecover] = useState(false);
+  const [recoverShards, setRecoverShards] = useState('');
+  const [recoverNewPass, setRecoverNewPass] = useState('');
+  const [recoverConfirmPass, setRecoverConfirmPass] = useState('');
   const [vaultPath, setVaultPath] = useState(lastVaultPath || './vault.vlt');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -29,13 +34,21 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   const [keyfilePath, setKeyfilePath] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const passwordInputRef = React.useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (lastVaultPath) {
       setVaultPath(lastVaultPath);
       setShowWizard(false);
+      setTimeout(() => passwordInputRef.current?.focus(), 0);
     }
   }, [lastVaultPath]);
+
+  useEffect(() => {
+    if (!showWizard && !showRecover) {
+      setTimeout(() => passwordInputRef.current?.focus(), 0);
+    }
+  }, [showWizard, showRecover]);
 
   if (showWizard) {
     return (
@@ -45,6 +58,44 @@ export const LockScreen: React.FC<LockScreenProps> = ({
       />
     );
   }
+
+  const handleRecoverSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!vaultPath.trim()) {
+      setError('Please select the .vlt vault container to recover.');
+      return;
+    }
+    const shardList = recoverShards
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    if (shardList.length < 2) {
+      setError('Enter at least M Shamir recovery shards (one per line).');
+      return;
+    }
+    if (!recoverNewPass) {
+      setError('Enter a new Master Passphrase.');
+      return;
+    }
+    if (recoverNewPass !== recoverConfirmPass) {
+      setError('New passphrases do not match.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const info = await ipc.recoverVaultWithShards(vaultPath.trim(), shardList, recoverNewPass);
+      setRecoverShards('');
+      setRecoverNewPass('');
+      setRecoverConfirmPass('');
+      onUnlockSuccess(info);
+    } catch (err: unknown) {
+      setError(humanizeError(err));
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleBrowseVault = async () => {
     try {
@@ -60,6 +111,175 @@ export const LockScreen: React.FC<LockScreenProps> = ({
       console.error('File picker error:', err);
     }
   };
+
+  if (showRecover) {
+    return (
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          height: '100vh',
+          width: '100vw',
+          background: 'var(--bg-canvas)',
+        }}
+      >
+        <div
+          style={{
+            width: '420px',
+            padding: '28px 28px',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: 'var(--radius-md)',
+            background: 'var(--bg-canvas)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '16px',
+          }}
+        >
+          <div>
+            <h2 style={{ fontSize: '15px', fontWeight: 600, margin: '0 0 4px 0' }}>
+              Recover Vault with Shamir Shards
+            </h2>
+            <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: 0 }}>
+              Reconstruct your Vault Encryption Key from M recovery shards and set a new Master Passphrase.
+            </p>
+          </div>
+
+          {error && (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: 'var(--radius-sm)',
+                background: 'rgba(220, 38, 38, 0.08)',
+                border: '1px solid var(--status-danger)',
+                color: 'var(--status-danger)',
+                fontSize: '12px',
+                lineHeight: 1.4,
+                wordBreak: 'break-word',
+              }}
+            >
+              {error}
+            </div>
+          )}
+
+          <form onSubmit={handleRecoverSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <label style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Vault Container (.vlt)
+              </label>
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <input
+                  type="text"
+                  value={vaultPath}
+                  onChange={(e) => setVaultPath(e.target.value)}
+                  style={{
+                    flex: 1,
+                    padding: '7px 10px',
+                    borderRadius: 'var(--radius-sm)',
+                    border: '1px solid var(--border-subtle)',
+                    background: 'var(--bg-list)',
+                    fontSize: '12px',
+                    fontFamily: 'var(--font-mono)',
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={handleBrowseVault}
+                  style={{
+                    padding: '6px 10px',
+                    border: '1px solid var(--border-subtle)',
+                    borderRadius: 'var(--radius-sm)',
+                    fontSize: '11px',
+                  }}
+                >
+                  Browse...
+                </button>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <label style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Recovery Shards (one per line)
+              </label>
+              <textarea
+                rows={4}
+                placeholder={'arca-rec1:...\narca-rec1:...\narca-rec1:...'}
+                value={recoverShards}
+                onChange={(e) => setRecoverShards(e.target.value)}
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: '1px solid var(--border-subtle)',
+                  background: 'var(--bg-list)',
+                  fontSize: '11px',
+                  fontFamily: 'var(--font-mono)',
+                  resize: 'vertical',
+                }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <label style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                New Master Passphrase
+              </label>
+              <input
+                type="password"
+                value={recoverNewPass}
+                onChange={(e) => setRecoverNewPass(e.target.value)}
+                placeholder="New Master Passphrase"
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: '1px solid var(--border-subtle)',
+                  background: 'var(--bg-list)',
+                  fontSize: '12px',
+                }}
+              />
+              <input
+                type="password"
+                value={recoverConfirmPass}
+                onChange={(e) => setRecoverConfirmPass(e.target.value)}
+                placeholder="Confirm New Master Passphrase"
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: '1px solid var(--border-subtle)',
+                  background: 'var(--bg-list)',
+                  fontSize: '12px',
+                }}
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              style={{
+                padding: '9px 14px',
+                background: 'var(--accent)',
+                color: 'var(--accent-fg)',
+                borderRadius: 'var(--radius-sm)',
+                fontSize: '12px',
+                fontWeight: 500,
+              }}
+            >
+              {loading ? 'Recovering & Re-wrapping...' : 'Recover & Unlock Vault'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setShowRecover(false);
+              }}
+              style={{ fontSize: '12px', color: 'var(--text-muted)' }}
+            >
+              Back to Unlock
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   const handleBrowseKeyfile = async () => {
     try {
@@ -259,6 +479,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             >
               <Lock size={14} color="var(--text-muted)" style={{ marginRight: '8px' }} />
               <input
+                ref={passwordInputRef}
                 type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -393,8 +614,8 @@ export const LockScreen: React.FC<LockScreenProps> = ({
             </button>
           )}
 
-          {/* Launch 60-Second Onboarding Wizard */}
-          <div style={{ textAlign: 'center', marginTop: '4px' }}>
+          {/* Secondary Actions: Create New Vault & Recover with Shards */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px', gap: '8px' }}>
             <button
               type="button"
               onClick={() => {
@@ -406,7 +627,20 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                 color: 'var(--text-muted)',
               }}
             >
-              Need a new vault? Launch 60-second setup wizard
+              Create New Vault
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setShowRecover(true);
+              }}
+              style={{
+                fontSize: '12px',
+                color: 'var(--text-muted)',
+              }}
+            >
+              Recover with Shards
             </button>
           </div>
         </form>

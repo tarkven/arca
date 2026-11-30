@@ -16,6 +16,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   onCancelToUnlock,
 }) => {
   const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [startMenuAdded, setStartMenuAdded] = useState(false);
+  const [startMenuError, setStartMenuError] = useState<string | null>(null);
 
   // Step 1: Vault Location & Keyfile
   const [vaultPath, setVaultPath] = useState('./vault.vlt');
@@ -545,6 +547,56 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
             </div>
 
             <RecoverySheetPreview threshold={3} total={5} />
+
+            {navigator.userAgent.includes('Windows') && (
+              <div
+                style={{
+                  padding: '10px',
+                  border: '1px solid var(--border-subtle)',
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--bg-list)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                  <div>
+                    <div style={{ fontSize: '12px', fontWeight: 500 }}>Windows Search Visibility</div>
+                    <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                      Add ARCA to your Start Menu so Windows Search finds it anywhere.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={startMenuAdded}
+                    onClick={async () => {
+                      setStartMenuError(null);
+                      try {
+                        const created = await ipc.manageWindowsShortcut('start_menu', 'create');
+                        setStartMenuAdded(created);
+                      } catch (err: unknown) {
+                        setStartMenuError(humanizeError(err));
+                      }
+                    }}
+                    style={{
+                      padding: '6px 10px',
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: 'var(--radius-sm)',
+                      fontSize: '11px',
+                      fontWeight: 500,
+                      whiteSpace: 'nowrap',
+                      color: startMenuAdded ? 'var(--status-success)' : 'var(--text-primary)',
+                    }}
+                  >
+                    {startMenuAdded ? 'Added to Start Menu' : 'Add to Start Menu'}
+                  </button>
+                </div>
+                {startMenuError && (
+                  <div style={{ fontSize: '11px', color: 'var(--status-danger)' }}>{startMenuError}</div>
+                )}
+              </div>
+            )}
 
             <button
               type="button"

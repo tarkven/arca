@@ -172,8 +172,6 @@ pub struct AppSettings {
     pub minimize_to_tray: bool,
     #[serde(default = "default_quick_search_shortcut")]
     pub quick_search_shortcut: String,
-    #[serde(default)]
-    pub auto_start_ssh_agent: bool,
 }
 
 impl Default for AppSettings {
@@ -187,7 +185,6 @@ impl Default for AppSettings {
             screen_capture_protection: true,
             minimize_to_tray: true,
             quick_search_shortcut: default_quick_search_shortcut(),
-            auto_start_ssh_agent: false,
         }
     }
 }
@@ -336,11 +333,6 @@ pub fn unlock_vault(
         *guard = Some(session);
     }
 
-    let settings = load_settings_from_disk(&state.settings_path);
-    if settings.auto_start_ssh_agent {
-        let _ = start_ssh_agent_internal(state.inner());
-    }
-
     Ok(VaultInfo {
         vault_name,
         vault_path,
@@ -452,11 +444,6 @@ pub fn create_vault(
     {
         let mut guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
         *guard = Some(session);
-    }
-
-    let settings = load_settings_from_disk(&state.settings_path);
-    if settings.auto_start_ssh_agent {
-        let _ = start_ssh_agent_internal(state.inner());
     }
 
     Ok(VaultInfo {
@@ -935,6 +922,30 @@ pub fn purge_item(id: String, state: State<'_, AppState>) -> Result<(), String> 
     } else {
         Err("Item not found".to_string())
     }
+}
+
+#[tauri::command]
+pub fn empty_trash(state: State<'_, AppState>) -> Result<usize, String> {
+    let mut guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
+    let session = match guard.as_mut() {
+        Some(s) if !s.is_expired() => {
+            s.touch();
+            s
+        }
+        _ => {
+            *guard = None;
+            return Err("Vault is locked".to_string());
+        }
+    };
+
+    let len_before = session.document.items.len();
+    session.document.items.retain(|i| i.trashed_at.is_none());
+    let removed = len_before.saturating_sub(session.document.items.len());
+    if removed > 0 {
+        session.document.updated_at = chrono::Utc::now().timestamp();
+        save_session_document(session)?;
+    }
+    Ok(removed)
 }
 
 #[tauri::command]
@@ -1534,20 +1545,80 @@ pub fn biometric_is_available() -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub fn biometric_enroll(password: String, state: State<'_, AppState>) -> Result<(), String> {
-    let guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
-    let session = match guard.as_ref() {
-        Some(s) if !s.is_expired() => s,
-        _ => return Err("Vault must be unlocked to enroll biometric".to_string()),
+pub fn biometric_has_enrollment(
+    vault_path: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    let target_path = if let Some(p) = vault_path {
+        PathBuf::from(p)
+    } else {
+        let guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(s) = guard.as_ref() {
+            s.vault_path.clone()
+        } else {
+            let settings = load_settings_from_disk(&state.settings_path);
+            match settings.last_vault_path {
+                Some(p) => PathBuf::from(p),
+                None => return Ok(false),
+            }
+        }
     };
-
     let provider = crate::biometric::get_biometric_provider();
-    provider.enroll(&session.vault_path, password.as_bytes())
+    Ok(provider.has_enrollment(&target_path))
 }
 
 #[tauri::command]
-pub fn biometric_unlock(
+pub fn biometric_clear(state: State<'_, AppState>) -> Result<(), String> {
+    let target_path = {
+        let guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
+        match guard.as_ref() {
+            Some(s) => s.vault_path.clone(),
+            None => return Err("Vault must be unlocked to clear biometric enrollment".to_string()),
+        }
+    };
+    let provider = crate::biometric::get_biometric_provider();
+    provider.clear_enrollment(&target_path)
+}
+
+#[tauri::command]
+pub async fn biometric_enroll(
+    password: String,
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let (vault_path, container_bytes) = {
+        let guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
+        match guard.as_ref() {
+            Some(s) if !s.is_expired() => (s.vault_path.clone(), s.container_bytes.clone()),
+            _ => return Err("Vault must be unlocked to enroll biometric".to_string()),
+        }
+    };
+
+    #[cfg(windows)]
+    let hwnd_raw: isize = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let hwnd_raw: isize = {
+        let _ = &window;
+        0
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        // Verify the entered passphrase actually unlocks this vault before enrolling
+        VaultContainer::unlock(&container_bytes, password.as_bytes(), None)
+            .map_err(|_| "Incorrect master passphrase for this vault.".to_string())?;
+
+        let provider = crate::biometric::get_biometric_provider();
+        provider.verify_consent_for_window(hwnd_raw)?;
+        provider.enroll(&vault_path, password.as_bytes())
+    })
+    .await
+    .map_err(|e| format!("Biometric enrollment task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn biometric_unlock(
     vault_path: String,
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<VaultInfo, String> {
     let path = PathBuf::from(&vault_path);
@@ -1555,8 +1626,22 @@ pub fn biometric_unlock(
         return Err(format!("Vault not found: {vault_path}"));
     }
 
-    let provider = crate::biometric::get_biometric_provider();
-    let cred_bytes = provider.authenticate_and_retrieve(&path)?;
+    #[cfg(windows)]
+    let hwnd_raw: isize = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let hwnd_raw: isize = {
+        let _ = &window;
+        0
+    };
+
+    let path_clone = path.clone();
+    let cred_bytes = tauri::async_runtime::spawn_blocking(move || {
+        let provider = crate::biometric::get_biometric_provider();
+        provider.authenticate_and_retrieve(&path_clone, hwnd_raw)
+    })
+    .await
+    .map_err(|e| format!("Biometric unlock task failed: {e}"))??;
+
     let pass_str = String::from_utf8(cred_bytes)
         .map_err(|_| "Invalid UTF-8 in stored biometric credential".to_string())?;
 
@@ -1740,229 +1825,6 @@ pub fn uninstall_native_manifest(browser: String) -> Result<(), String> {
 }
 
 // ======================== PHASE 4 SYNC, IMPORT & SSH AGENT COMMANDS ========================
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SshAgentStatus {
-    pub is_running: bool,
-    pub is_unlocked: bool,
-    pub key_count: usize,
-    pub pipe_or_socket: String,
-}
-
-#[tauri::command]
-pub fn get_ssh_agent_status(state: State<'_, AppState>) -> Result<SshAgentStatus, String> {
-    let guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
-    let is_unlocked = guard.as_ref().map(|s| !s.is_expired()).unwrap_or(false);
-
-    let agent_guard = state.ssh_agent.lock().unwrap_or_else(|p| p.into_inner());
-    let is_running = agent_guard.is_running;
-    let pipe_or_socket = agent_guard.pipe_or_socket.clone();
-
-    let key_count = if is_running {
-        agent_guard.key_count
-    } else if let Some(s) = guard.as_ref() {
-        let mut agent = vault_core::InMemorySshAgent::new();
-        agent.load_from_document(&s.document);
-        agent.key_count()
-    } else {
-        0
-    };
-
-    Ok(SshAgentStatus {
-        is_running,
-        is_unlocked,
-        key_count,
-        pipe_or_socket,
-    })
-}
-
-#[tauri::command]
-pub fn start_ssh_agent(state: State<'_, AppState>) -> Result<SshAgentStatus, String> {
-    start_ssh_agent_internal(state.inner())
-}
-
-pub fn start_ssh_agent_internal(state: &AppState) -> Result<SshAgentStatus, String> {
-    let guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
-    let session = match guard.as_ref() {
-        Some(s) if !s.is_expired() => s,
-        _ => return Err("Vault must be unlocked to start the SSH agent".to_string()),
-    };
-
-    let mut agent = vault_core::InMemorySshAgent::new();
-    agent.load_from_document(&session.document);
-    let key_count = agent.key_count();
-
-    let mut agent_guard = state.ssh_agent.lock().unwrap_or_else(|p| p.into_inner());
-    if agent_guard.is_running {
-        return Ok(SshAgentStatus {
-            is_running: true,
-            is_unlocked: true,
-            key_count: agent_guard.key_count,
-            pipe_or_socket: agent_guard.pipe_or_socket.clone(),
-        });
-    }
-
-    let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
-    let pipe_or_socket = agent_guard.pipe_or_socket.clone();
-    agent_guard.is_running = true;
-    agent_guard.stop_tx = Some(stop_tx);
-    agent_guard.key_count = key_count;
-
-    let pipe_path = pipe_or_socket.clone();
-    let shared_state = state.clone();
-
-    std::thread::spawn(move || {
-        #[cfg(windows)]
-        {
-            use std::os::windows::ffi::OsStrExt;
-            use std::os::windows::io::{FromRawHandle, IntoRawHandle};
-            use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-            use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
-            use windows_sys::Win32::System::Pipes::{
-                ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-                PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
-            };
-
-            let wide_name: Vec<u16> = std::ffi::OsStr::new(&pipe_path)
-                .encode_wide()
-                .chain(std::iter::once(0))
-                .collect();
-
-            loop {
-                if stop_rx.try_recv().is_ok() {
-                    break;
-                }
-
-                // SAFETY: `wide_name` is null-terminated UTF-16 and outlives `CreateNamedPipeW`.
-                let handle = unsafe {
-                    CreateNamedPipeW(
-                        wide_name.as_ptr(),
-                        PIPE_ACCESS_DUPLEX,
-                        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-                        PIPE_UNLIMITED_INSTANCES,
-                        65536,
-                        65536,
-                        0,
-                        std::ptr::null_mut(),
-                    )
-                };
-
-                if handle == INVALID_HANDLE_VALUE {
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                    continue;
-                }
-
-                // SAFETY: `handle` is a valid named pipe handle returned by `CreateNamedPipeW`.
-                let connected = unsafe { ConnectNamedPipe(handle, std::ptr::null_mut()) };
-                if stop_rx.try_recv().is_ok() {
-                    // SAFETY: `handle` is valid and not yet wrapped in `File`.
-                    unsafe {
-                        CloseHandle(handle);
-                    }
-                    break;
-                }
-
-                // SAFETY: `GetLastError` reads the calling thread's last-error code.
-                let last_err = unsafe { windows_sys::Win32::Foundation::GetLastError() };
-                if connected != 0 || last_err == 535 {
-                    // SAFETY: `handle` is an open, connected pipe handle owned exclusively here.
-                    let mut file = unsafe { std::fs::File::from_raw_handle(handle as _) };
-                    if shared_state.is_unlocked() {
-                        let _ = agent.process_stream(&mut file);
-                    }
-                    let raw = file.into_raw_handle();
-                    // SAFETY: `raw` is the valid pipe handle extracted from `file`.
-                    unsafe {
-                        DisconnectNamedPipe(raw as _);
-                        CloseHandle(raw as _);
-                    }
-                } else {
-                    // SAFETY: `handle` is valid and failed to connect.
-                    unsafe {
-                        CloseHandle(handle);
-                    }
-                }
-
-                if stop_rx.try_recv().is_ok() {
-                    break;
-                }
-            }
-        }
-
-        #[cfg(not(windows))]
-        {
-            use std::os::unix::net::UnixListener;
-            let _ = std::fs::remove_file(&pipe_path);
-            if let Ok(listener) = UnixListener::bind(&pipe_path) {
-                let _ = listener.set_nonblocking(true);
-                loop {
-                    if stop_rx.try_recv().is_ok() {
-                        break;
-                    }
-                    match listener.accept() {
-                        Ok((mut s, _)) => {
-                            let _ = s.set_nonblocking(false);
-                            if shared_state.is_unlocked() {
-                                let _ = agent.process_stream(&mut s);
-                            }
-                        }
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                            std::thread::sleep(std::time::Duration::from_millis(15));
-                        }
-                        Err(_) => break,
-                    }
-                }
-                let _ = std::fs::remove_file(&pipe_path);
-            }
-        }
-
-        // Wipe keys from RAM immediately on daemon shutdown
-        agent.lock();
-        if let Ok(mut g) = shared_state.ssh_agent.lock() {
-            g.is_running = false;
-            g.key_count = 0;
-            g.stop_tx = None;
-        }
-    });
-
-    Ok(SshAgentStatus {
-        is_running: true,
-        is_unlocked: true,
-        key_count,
-        pipe_or_socket,
-    })
-}
-
-#[tauri::command]
-pub fn stop_ssh_agent(state: State<'_, AppState>) -> Result<SshAgentStatus, String> {
-    let mut agent_guard = state.ssh_agent.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(tx) = agent_guard.stop_tx.take() {
-        let _ = tx.send(());
-        #[cfg(windows)]
-        {
-            let _ = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&agent_guard.pipe_or_socket);
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = std::os::unix::net::UnixStream::connect(&agent_guard.pipe_or_socket);
-        }
-    }
-    agent_guard.is_running = false;
-    agent_guard.key_count = 0;
-
-    let guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
-    let is_unlocked = guard.as_ref().map(|s| !s.is_expired()).unwrap_or(false);
-
-    Ok(SshAgentStatus {
-        is_running: false,
-        is_unlocked,
-        key_count: 0,
-        pipe_or_socket: agent_guard.pipe_or_socket.clone(),
-    })
-}
 
 #[tauri::command]
 pub fn merge_vault(
@@ -2226,4 +2088,242 @@ pub fn export_recovery_sheet_html(
     fs::write(&path, html.as_bytes())
         .map_err(|e| format!("Failed to write recovery sheet HTML: {e}"))?;
     Ok(())
+}
+
+#[tauri::command]
+pub fn render_recovery_sheet_html_cmd(
+    threshold: u8,
+    total: u8,
+    shards: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let mut guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
+    let session = match guard.as_mut() {
+        Some(s) if !s.is_expired() => {
+            s.touch();
+            s
+        }
+        _ => {
+            *guard = None;
+            return Err("Vault is locked".to_string());
+        }
+    };
+
+    let vault_name = session
+        .vault_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("vault.vlt")
+        .to_string();
+    let created_date = chrono::Utc::now().format("%Y-%m-%d").to_string();
+
+    vault_core::render_recovery_sheet_html(&vault_name, threshold, total, &created_date, &shards)
+        .map(|z| z.to_string())
+        .map_err(|e| format!("Failed to render recovery sheet: {e}"))
+}
+
+#[tauri::command]
+pub fn recover_vault_with_shards(
+    vault_path: String,
+    shards: Vec<String>,
+    new_password: String,
+    state: State<'_, AppState>,
+) -> Result<VaultInfo, String> {
+    if new_password.is_empty() {
+        return Err("New master passphrase cannot be empty".to_string());
+    }
+    let path = PathBuf::from(&vault_path);
+    if !path.exists() {
+        return Err(format!("Vault file not found: {vault_path}"));
+    }
+
+    let container_bytes = fs::read(&path).map_err(|e| format!("Failed to read vault file: {e}"))?;
+    if container_bytes.len() < vault_format::constants::TOTAL_HEADER_REGION {
+        return Err("Vault container is truncated or corrupted".to_string());
+    }
+
+    let header_bytes: [u8; vault_format::constants::HEADER_SIZE] = container_bytes
+        [0..vault_format::constants::HEADER_SIZE]
+        .try_into()
+        .map_err(|_| "Invalid vault header".to_string())?;
+    let header = vault_format::FileHeader::from_bytes(&header_bytes)
+        .map_err(|e| format!("Failed to parse vault header: {e}"))?;
+    let kdf_params = vault_crypto::KdfParams {
+        memory_kib: header.kdf_memory_kib,
+        iterations: header.kdf_iterations,
+        parallelism: header.kdf_parallelism,
+    };
+
+    let recovered_bytes = vault_core::reconstruct_secret(&shards)
+        .map_err(|e| format!("Failed to reconstruct VEK from shards: {e}"))?;
+    let recovered_vek: [u8; 32] = recovered_bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| "Reconstructed secret is not a valid 32-byte VEK".to_string())?;
+
+    let updated_bytes = VaultContainer::recover_with_vek(
+        &container_bytes,
+        0,
+        &recovered_vek,
+        new_password.as_bytes(),
+        None,
+        &kdf_params,
+    )
+    .map_err(|e| format!("Failed to re-wrap vault slot with recovered VEK: {e}"))?;
+
+    vault_format::atomic_write_vault(&path, &updated_bytes)
+        .map_err(|e| format!("Failed to write recovered vault: {e}"))?;
+
+    unlock_vault(vault_path, Some(new_password), None, state)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultDiagnosticsReport {
+    pub file_size_bytes: u64,
+    pub extent_aligned: bool,
+    pub checksum_matches_disk: bool,
+    pub cbor_roundtrip_ok: bool,
+    pub total_items: usize,
+    pub trashed_items: usize,
+    pub attachment_count: usize,
+    pub kdf_memory_kib: u32,
+    pub kdf_iterations: u32,
+    pub kdf_parallelism: u32,
+}
+
+#[tauri::command]
+pub fn verify_vault_integrity(
+    state: State<'_, AppState>,
+) -> Result<VaultDiagnosticsReport, String> {
+    let mut guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
+    let session = match guard.as_mut() {
+        Some(s) if !s.is_expired() => {
+            s.touch();
+            s
+        }
+        _ => {
+            *guard = None;
+            return Err("Vault is locked".to_string());
+        }
+    };
+
+    let disk_bytes = fs::read(&session.vault_path)
+        .map_err(|e| format!("Failed to read vault file on disk: {e}"))?;
+    let file_size_bytes = disk_bytes.len() as u64;
+    let extent_aligned = disk_bytes.len() >= vault_format::constants::TOTAL_HEADER_REGION
+        && (disk_bytes.len() - vault_format::constants::TOTAL_HEADER_REGION) % 65_536 == 0;
+    let disk_hash = *blake3::hash(&disk_bytes).as_bytes();
+    let checksum_matches_disk = disk_hash == session.unlocked.container_hash;
+
+    let cbor_roundtrip_ok = session
+        .document
+        .to_cbor()
+        .ok()
+        .and_then(|bytes| VaultDocument::from_cbor(&bytes).ok())
+        .is_some();
+
+    let total_items = session.document.items.len();
+    let trashed_items = session
+        .document
+        .items
+        .iter()
+        .filter(|i| i.trashed_at.is_some())
+        .count();
+    let attachment_count = session
+        .document
+        .items
+        .iter()
+        .filter(|i| matches!(i.data, ItemData::SecureFile(_)))
+        .count();
+
+    let header_bytes: [u8; vault_format::constants::HEADER_SIZE] = session.unlocked.header_bytes;
+    let header = vault_format::FileHeader::from_bytes(&header_bytes)
+        .map_err(|e| format!("Failed to parse header: {e}"))?;
+
+    Ok(VaultDiagnosticsReport {
+        file_size_bytes,
+        extent_aligned,
+        checksum_matches_disk,
+        cbor_roundtrip_ok,
+        total_items,
+        trashed_items,
+        attachment_count,
+        kdf_memory_kib: header.kdf_memory_kib,
+        kdf_iterations: header.kdf_iterations,
+        kdf_parallelism: header.kdf_parallelism,
+    })
+}
+
+#[tauri::command]
+pub fn manage_windows_shortcut(target: String, action: String) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let lnk_path = match target.as_str() {
+            "start_menu" => {
+                let appdata = std::env::var("APPDATA")
+                    .map_err(|_| "APPDATA environment variable not set".to_string())?;
+                PathBuf::from(appdata)
+                    .join("Microsoft")
+                    .join("Windows")
+                    .join("Start Menu")
+                    .join("Programs")
+                    .join("ARCA.lnk")
+            }
+            "desktop" => {
+                let profile = std::env::var("USERPROFILE")
+                    .map_err(|_| "USERPROFILE environment variable not set".to_string())?;
+                PathBuf::from(profile).join("Desktop").join("ARCA.lnk")
+            }
+            _ => return Err(format!("Unknown shortcut target: {target}")),
+        };
+
+        match action.as_str() {
+            "status" => Ok(lnk_path.exists()),
+            "remove" => {
+                if lnk_path.exists() {
+                    fs::remove_file(&lnk_path)
+                        .map_err(|e| format!("Failed to remove shortcut: {e}"))?;
+                }
+                Ok(false)
+            }
+            "create" => {
+                let exe = std::env::current_exe()
+                    .map_err(|e| format!("Failed to resolve executable path: {e}"))?;
+                let exe_dir = exe
+                    .parent()
+                    .ok_or_else(|| "Failed to resolve executable directory".to_string())?;
+                if let Some(parent) = lnk_path.parent() {
+                    fs::create_dir_all(parent)
+                        .map_err(|e| format!("Failed to create shortcut directory: {e}"))?;
+                }
+                let esc = |p: &Path| p.to_string_lossy().replace('\'', "''");
+                let ps_script = format!(
+                    "$s = (New-Object -ComObject WScript.Shell).CreateShortcut('{}'); $s.TargetPath = '{}'; $s.WorkingDirectory = '{}'; $s.Description = 'ARCA Universal Secrets Vault'; $s.Save()",
+                    esc(&lnk_path),
+                    esc(&exe),
+                    esc(exe_dir),
+                );
+                let out = std::process::Command::new("powershell.exe")
+                    .args(["-NoProfile", "-NonInteractive", "-Command", &ps_script])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                    .map_err(|e| format!("Failed to invoke PowerShell for shortcut: {e}"))?;
+                if !out.status.success() {
+                    let stderr = String::from_utf8_lossy(&out.stderr);
+                    return Err(format!("Failed to create Windows shortcut: {stderr}"));
+                }
+                Ok(lnk_path.exists())
+            }
+            _ => Err(format!("Unknown shortcut action: {action}")),
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = (target, action);
+        Ok(false)
+    }
 }

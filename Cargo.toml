@@ -4,7 +4,6 @@ members = [
     "crates/vault-crypto",
     "crates/vault-format",
     "crates/vault-core",
-    "crates/vault-cli",
     "crates/vault-sync",
     "crates/vault-nmh",
     "apps/desktop/src-tauri",

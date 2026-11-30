@@ -133,7 +133,6 @@ export interface AppSettings {
   screen_capture_protection?: boolean;
   minimize_to_tray?: boolean;
   quick_search_shortcut?: string;
-  auto_start_ssh_agent?: boolean;
 }
 
 export type AuditCategory =
@@ -265,14 +264,20 @@ export interface ImportReport {
   warnings: string[];
 }
 
-export interface SshAgentStatus {
-  is_running: boolean;
-  is_unlocked: boolean;
-  key_count: number;
-  pipe_or_socket: string;
-}
-
 export interface P2pPullResult {
   sas_code: string;
   report: MergeReport;
+}
+
+export interface VaultDiagnosticsReport {
+  file_size_bytes: number;
+  extent_aligned: boolean;
+  checksum_matches_disk: boolean;
+  cbor_roundtrip_ok: boolean;
+  total_items: number;
+  trashed_items: number;
+  attachment_count: number;
+  kdf_memory_kib: number;
+  kdf_iterations: number;
+  kdf_parallelism: number;
 }
