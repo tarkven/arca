@@ -6,7 +6,7 @@ Thank you for your interest in contributing to ARCA!
 
 - **Zero-Cloud & Zero-Telemetry:** Never introduce external cloud services, hosted backends, telemetry, analytics, or third-party network calls.
 - **Never Roll Custom Cryptography:** Always rely on audited standard Rust crates (`argon2`, `chacha20poly1305`, `blake3`, `ed25519-dalek`, `x25519-dalek`).
-- **Purity & Safety Boundaries:** `#![forbid(unsafe_code)]` is mandatory in `vault-crypto` and `vault-core`. Any platform FFI in `vault-format`, `vault-cli`, or `arca-desktop` must be isolated with explicit `// SAFETY:` comments. `unwrap_used = "deny"` and `panic = "deny"` are enforced.
+- **Purity & Safety Boundaries:** `#![forbid(unsafe_code)]` is mandatory in `vault-crypto` and `vault-core`. Any platform FFI in `vault-format` or `arca-desktop` must be isolated with explicit `// SAFETY:` comments. `unwrap_used = "deny"` and `panic = "deny"` are enforced.
 - **RAM Hygiene:** All secrets in memory must be wrapped in zeroizing types (`Zeroize`, `ZeroizeOnDrop`, `SecretString`, `SecretBytes`).
 - **Portable & Cross-Platform:** Ensure clean compatibility across Windows, Linux, and macOS.
 

@@ -1,4 +1,4 @@
-# ARCA: Universal Secrets & Password Manager (v1.0.0)
+# ARCA: Universal Secrets & Password Manager (v1.1.0)
 
 [![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue.svg)](#license)
 [![Security Hardened](https://img.shields.io/badge/security-hardened-green.svg)](#security--cryptography)
@@ -18,8 +18,8 @@ ARCA is an open-source, zero-cloud, portable password and universal secrets mana
 - **60-Second Onboarding, System Tray & Quick-Search:** Guided 3-step setup wizard with offline `zxcvbn` + Diceware, system tray controls, and `Ctrl+Shift+Space` Spotlight-style Quick-Search launcher.
 - **100% Offline Security Health Audit:** Detects reused passwords (ephemeral keyed BLAKE3), weak passwords (`zxcvbn < 3`), missing TOTP on high-value domains, >365-day aged passwords, and expired/expiring cards without ever exposing plaintext secrets.
 - **Printable Offline Shamir QR Recovery Kit:** Splits the 256-bit VEK into M-of-N GF(256) shards with BLAKE3 checksums and pure-Rust inline SVG QR codes for zero-disk-write printing or self-contained HTML export.
-- **Developer Power Suite:** Layered `.env` injection (`arca run --env base,prod`), zero-leak `.env.example` drift checking (`arca env check`), and a RAM-only OpenSSH Ed25519 agent (`arca ssh-agent` + auto-start on unlock).
-- **Browser Extension Bridge (MV3):** Zero-HTTP Native Messaging (`arca-nmh`) with X25519 + SAS pairing and Mozilla Public Suffix List (PSL) anti-phishing verification.
+- **Developer Secrets & `.env` Management:** Store project-scoped environment variables and API tokens with 1-click **Copy as `.env`** in the Desktop inspector.
+- **1-Click Browser Extension Bridge (MV3):** Zero-HTTP Native Messaging (`arca-nmh`) with a deterministic Extension ID, X25519 + SAS pairing, bidirectional live sync, on-submit credential save/update, and Mozilla Public Suffix List (PSL) anti-phishing verification.
 - **Offline Merge & Ephemeral P2P Sync:** Deterministic conflict-free vault merging (`vault-sync`) with revision history preservation and tombstone tracking.
 
 ---
@@ -27,84 +27,48 @@ ARCA is an open-source, zero-cloud, portable password and universal secrets mana
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                       ARCA Ecosystem                        │
-├─────────────────┬───────────────────────┬───────────────────┤
-│  arca-desktop   │   apps/browser-ext    │    vault-cli      │
-│  (Tauri 2 + UI) │  (MV3 Swiss Popup)    │  (Single Binary)  │
-└────────┬────────┴───────────┬───────────┴─────────┬─────────┘
-         │                    │                     │
-         │          Local IPC (Named Pipe / UDS)    │
-         └────────────────────┼─────────────────────┘
-                              │
-                    ┌─────────▼─────────┐
-                    │     vault-nmh     │
-                    │ (Native Host Msg) │
-                    └─────────┬─────────┘
-                              │
-    ┌─────────────────────────┼─────────────────────────┐
-    │                         │                         │
-┌───▼────────────┐  ┌─────────▼─────────┐  ┌────────────▼───┐
-│   vault-sync   │  │    vault-core     │  │  vault-format  │
-│ (Offline Merge │  │ (Schemas, Audit,  │  │ (Multi-Slot,   │
-│   & P2P Sync)  │  │  QR Kit, TOTP,    │  │  64KiB Padding,│
-└───┬────────────┘  │  SSH Agent, PSL)  │  │  Atomic I/O)   │
-    │               └─────────┬─────────┘  └────────────┬───┘
-    │                         │                         │
-    └─────────────────────────┼─────────────────────────┘
-                              │
-                    ┌─────────▼─────────┐
-                    │   vault-crypto    │
-                    │(Pure Rust, No I/O,│
-                    │Argon2id, ChaCha20)│
-                    └───────────────────┘
+┌───────────────────────────────────────────────┐
+│                ARCA Ecosystem                 │
+├──────────────────────┬────────────────────────┤
+│     arca-desktop     │    apps/browser-ext    │
+│    (Tauri 2 + UI)    │   (MV3 Swiss Popup)    │
+└──────────┬───────────┴───────────┬────────────┘
+           │                       │
+           │  Local IPC (Named Pipe / UDS)
+           └───────────┬───────────┘
+                       │
+             ┌─────────▼─────────┐
+             │     vault-nmh     │
+             │ (Native Host Msg) │
+             └─────────┬─────────┘
+                       │
+    ┌──────────────────┼──────────────────┐
+    │                  │                  │
+┌───▼──────────┐ ┌─────▼──────┐ ┌─────────▼──────┐
+│  vault-sync  │ │ vault-core │ │  vault-format  │
+│(Offline Merge│ │(Schemas,   │ │ (Multi-Slot,   │
+│  & P2P Sync) │ │ Audit, QR, │ │  64KiB Padding,│
+└───┬──────────┘ │ TOTP, PSL) │ │  Atomic I/O)   │
+    │            └─────┬──────┘ └─────────┬──────┘
+    │                  │                  │
+    └──────────────────┼──────────────────┘
+                       │
+             ┌─────────▼─────────┐
+             │   vault-crypto    │
+             │(Pure Rust, No I/O,│
+             │Argon2id, ChaCha20)│
+             └───────────────────┘
 ```
 
 ---
 
 ## Quick Start
 
-### 1. Command-Line Interface (`arca`)
+### 1. Desktop App & Browser Extension
+1. Launch **`arca-desktop`** (`arca-desktop.exe` on Windows). On first run, the 60-second Onboarding Wizard creates your portable `.vlt` vault and optionally generates a printable 3-of-5 Shamir QR Recovery Kit and a Windows Start Menu shortcut.
+2. In **Settings → Browsers**, load `browser-extension/` unpacked in Chrome/Edge/Brave and click **Connect** (zero Extension ID copy-paste required).
 
-```bash
-# Initialize a new encrypted vault (or --dual for hidden duress vault)
-arca init
-
-# Add a login credential & retrieve with clipboard auto-clear
-arca add login --title "GitHub" --username "alice" --url "https://github.com"
-arca get "GitHub" --copy
-
-# Developer Power Suite: check .env.example drift & run with layered envs
-arca env check --project "api" --env "base,prod" --example .env.example
-arca run --project "api" --env "base,prod" -- cargo test
-
-# Offline security health audit & local diagnostics
-arca audit
-arca doctor --verify
-
-# Benchmark Argon2id KDF profiles (64/128/256/512 MiB) on current CPU
-arca benchmark
-
-# Generate printable Shamir M-of-N QR recovery sheet
-arca recovery sheet --threshold 3 --shares 5 --out recovery-kit.html
-
-# Launch RAM-only OpenSSH agent & generate shell completions
-arca ssh-agent
-arca completions powershell
-```
-
-### 2. Ephemeral P2P & Offline Sync
-
-```bash
-# Deterministic offline merge with zero data loss (e.g. Syncthing or USB)
-arca sync merge /path/to/replica.vlt
-
-# Direct ephemeral P2P sync between two local devices
-arca sync serve
-arca sync pull arca-sync://...
-```
-
-### 3. Building & Portable Packaging
+### 2. Building & Portable Packaging
 
 ```powershell
 # Windows portable distribution (dist\arca-portable\ + SHA256SUMS.txt)

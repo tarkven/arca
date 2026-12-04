@@ -152,6 +152,49 @@ async function queryLogins(url: string): Promise<LoginCredential[]> {
   return [];
 }
 
+// Search all logins in the unlocked vault
+async function searchLogins(query: string): Promise<LoginCredential[]> {
+  const result = await sendEncryptedQuery({
+    type: 'search_logins',
+    query,
+  });
+
+  if (result.type === 'logins_result' && Array.isArray(result.logins)) {
+    return result.logins;
+  }
+  return [];
+}
+
+// Save or update a login in the unlocked vault
+async function saveLogin(payload: {
+  url: string;
+  username: string;
+  password: string;
+  title?: string;
+}): Promise<{ success: boolean; locked?: boolean; updated?: boolean; error?: string }> {
+  const result = await sendEncryptedQuery({
+    type: 'save_login',
+    url: payload.url,
+    username: payload.username,
+    password: payload.password,
+    title: payload.title || '',
+  });
+
+  if (result.type === 'login_saved') {
+    return { success: true, updated: Boolean(result.updated) };
+  }
+  if (result.type === 'locked' || result.error === 'unpaired') {
+    return { success: false, locked: true, error: 'Vault is locked' };
+  }
+  return { success: false, error: result.error || 'Failed to save credential' };
+}
+
+// Bring ARCA Desktop window to front (safe even when locked)
+async function focusDesktop(): Promise<boolean> {
+  const res = await sendNative({ action: 'focus_desktop' });
+  return res.status === 'focused';
+}
+
 // Retrieve live TOTP code for an item
 async function getTotp(itemId: string): Promise<TotpResult | null> {
   const result = await sendEncryptedQuery({
@@ -194,6 +237,34 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
 
   if (request.action === 'query_logins') {
     queryLogins(request.url).then((logins) => sendResponse({ logins }));
+    return true;
+  }
+
+  if (request.action === 'search_logins') {
+    searchLogins(request.query || '').then((logins) => sendResponse({ logins }));
+    return true;
+  }
+
+  if (request.action === 'save_login') {
+    saveLogin(request).then((res) => sendResponse(res));
+    return true;
+  }
+
+  if (request.action === 'focus_desktop') {
+    focusDesktop().then((focused) => sendResponse({ focused }));
+    return true;
+  }
+
+  if (request.action === 'autofill_active_tab') {
+    chrome.tabs.query({ active: true, currentWindow: true }, async ([tab]) => {
+      if (tab?.url) {
+        const logins = await queryLogins(tab.url);
+        if (logins.length > 0) {
+          await autofillActiveTab(logins[0]);
+        }
+      }
+      sendResponse({ success: true });
+    });
     return true;
   }
 

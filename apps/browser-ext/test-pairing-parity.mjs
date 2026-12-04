@@ -1,4 +1,5 @@
 import assert from 'node:assert';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { x25519 } from '@noble/curves/ed25519';
 import { blake3 } from '@noble/hashes/blake3';
@@ -89,4 +90,23 @@ assert.deepStrictEqual(
   'TypeScript re-encryption with fixed nonce & AAD must produce bit-for-bit identical ciphertext'
 );
 
-console.log('✓ ALL Rust <-> TypeScript cryptographic parity tests PASSED byte-for-byte!');
+// 7. Verify Deterministic Chromium Extension ID Parity (manifest.json "key" <-> vault-nmh DEFAULT_CHROMIUM_EXT_ID)
+const manifest = JSON.parse(fs.readFileSync('./manifest.json', 'utf8'));
+assert.ok(manifest.key && typeof manifest.key === 'string', 'manifest.json must embed an MV3 public key');
+const keyDer = Buffer.from(manifest.key, 'base64');
+const extHash = crypto.createHash('sha256').update(keyDer).digest();
+let computedExtId = '';
+for (let i = 0; i < 16; i++) {
+  const b = extHash[i];
+  computedExtId += String.fromCharCode(97 + (b >> 4), 97 + (b & 0xf));
+}
+const nmhManifestRs = fs.readFileSync('../../crates/vault-nmh/src/manifest.rs', 'utf8');
+const match = nmhManifestRs.match(/pub const DEFAULT_CHROMIUM_EXT_ID: &str = "([a-p]{32})";/);
+assert.ok(match, 'DEFAULT_CHROMIUM_EXT_ID must be defined as a 32-char Chromium ID in vault-nmh');
+assert.strictEqual(
+  computedExtId,
+  match[1],
+  `Computed Extension ID (${computedExtId}) must match DEFAULT_CHROMIUM_EXT_ID (${match[1]})`
+);
+
+console.log('✓ ALL Rust <-> TypeScript cryptographic parity & deterministic Extension ID tests PASSED byte-for-byte!');

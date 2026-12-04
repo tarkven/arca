@@ -17,7 +17,7 @@ fi
 npm --prefix apps/browser-ext run build
 
 echo "==> Building ARCA Release Binaries..."
-cargo build --release -p vault-cli -p vault-nmh
+cargo build --release -p vault-nmh
 cargo build --release -p arca-desktop --features custom-protocol
 
 DIST_DIR="${ROOT_DIR}/dist/arca-portable"
@@ -25,11 +25,8 @@ rm -rf "${DIST_DIR}"
 mkdir -p "${DIST_DIR}"
 
 echo "==> Staging Portable Distribution..."
-cp target/release/arca "${DIST_DIR}/arca"
+cp target/release/arca-desktop "${DIST_DIR}/arca-desktop"
 cp target/release/arca-nmh "${DIST_DIR}/arca-nmh"
-if [ -f target/release/arca-desktop ]; then
-    cp target/release/arca-desktop "${DIST_DIR}/arca-desktop"
-fi
 
 cp -r apps/browser-ext/dist "${DIST_DIR}/browser-extension"
 cp README.md "${DIST_DIR}/README.txt"

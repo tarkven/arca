@@ -8,13 +8,15 @@ use crate::state::{AppState, PendingPairing};
 use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 use vault_core::domain::{match_login_domain, MatchOutcome};
-use vault_core::model::item::ItemData;
+use vault_core::model::item::{ItemData, VaultItem};
+use vault_core::model::login::{LoginData, LoginUri, MatchType};
 use vault_core::pairing::{
     compute_sas_code, decrypt_frame, derive_session_key, encrypt_frame, EncryptedFrame,
     PairedClientRecord,
 };
+use vault_core::secret::SecretString;
 
 /// Starts the background IPC server.
 pub fn start_ipc_server(app_handle: tauri::AppHandle, state: Arc<AppState>) {
@@ -152,8 +154,16 @@ fn handle_ipc_message(msg: &[u8], app_handle: &tauri::AppHandle, state: &Arc<App
             }))
             .unwrap_or_default()
         }
+        "focus_desktop" | "bring_to_front" => {
+            if let Some(win) = app_handle.get_webview_window("main") {
+                let _ = win.show();
+                let _ = win.unminimize();
+                let _ = win.set_focus();
+            }
+            serde_json::to_vec(&serde_json::json!({ "status": "focused" })).unwrap_or_default()
+        }
         "pair" => handle_pair_request(&req, app_handle, state),
-        "encrypted_msg" => handle_encrypted_message(&req, state),
+        "encrypted_msg" => handle_encrypted_message(&req, app_handle, state),
         _ => serde_json::to_vec(&serde_json::json!({
             "status": "error",
             "error": format!("Unknown action: {action}")
@@ -266,7 +276,11 @@ fn handle_pair_request(
     }
 }
 
-fn handle_encrypted_message(req: &serde_json::Value, state: &Arc<AppState>) -> Vec<u8> {
+fn handle_encrypted_message(
+    req: &serde_json::Value,
+    app_handle: &tauri::AppHandle,
+    state: &Arc<AppState>,
+) -> Vec<u8> {
     let client_id = req["client_id"].as_str().unwrap_or_default();
     let frame_val = &req["frame"];
     let frame: EncryptedFrame = match serde_json::from_value(frame_val.clone()) {
@@ -331,7 +345,7 @@ fn handle_encrypted_message(req: &serde_json::Value, state: &Arc<AppState>) -> V
         }
     };
 
-    let inner_resp = handle_inner_request(&inner_req, state);
+    let inner_resp = handle_inner_request(&inner_req, app_handle, state);
     let inner_resp_bytes = serde_json::to_vec(&inner_resp).unwrap_or_default();
 
     let resp_frame = match encrypt_frame(
@@ -357,7 +371,11 @@ fn handle_encrypted_message(req: &serde_json::Value, state: &Arc<AppState>) -> V
     .unwrap_or_default()
 }
 
-fn handle_inner_request(inner: &serde_json::Value, state: &Arc<AppState>) -> serde_json::Value {
+fn handle_inner_request(
+    inner: &serde_json::Value,
+    app_handle: &tauri::AppHandle,
+    state: &Arc<AppState>,
+) -> serde_json::Value {
     let req_type = inner["type"].as_str().unwrap_or_default();
     match req_type {
         "query_logins" => {
@@ -465,6 +483,138 @@ fn handle_inner_request(inner: &serde_json::Value, state: &Arc<AppState>) -> ser
                     "error": "Item is not a login"
                 })
             }
+        }
+        "search_logins" => {
+            let query = inner["query"].as_str().unwrap_or_default().to_lowercase();
+            let mut guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
+            let session = match guard.as_mut() {
+                Some(s) if !s.is_expired() => {
+                    s.touch();
+                    s
+                }
+                _ => return serde_json::json!({ "type": "locked" }),
+            };
+
+            let mut results = Vec::new();
+            for item in &session.document.items {
+                if item.trashed_at.is_some() {
+                    continue;
+                }
+                if let ItemData::Login(login) = &item.data {
+                    let matches_query = query.is_empty()
+                        || item.title.to_lowercase().contains(&query)
+                        || login.username.to_lowercase().contains(&query)
+                        || login
+                            .uris
+                            .iter()
+                            .any(|u| u.uri.to_lowercase().contains(&query));
+
+                    if matches_query {
+                        results.push(serde_json::json!({
+                            "id": item.id.to_string(),
+                            "title": item.title,
+                            "username": login.username,
+                            "password": login.password.expose_secret(),
+                            "has_totp": login.totp.is_some(),
+                            "insecure_http_warning": false,
+                            "uri": login.uris.first().map(|u| u.uri.as_str()).unwrap_or(""),
+                        }));
+                        if results.len() >= 50 {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            serde_json::json!({
+                "type": "logins_result",
+                "logins": results
+            })
+        }
+        "save_login" => {
+            let url = inner["url"].as_str().unwrap_or_default().trim();
+            let username = inner["username"].as_str().unwrap_or_default().trim();
+            let password = inner["password"].as_str().unwrap_or_default();
+            let title_input = inner["title"].as_str().unwrap_or_default().trim();
+
+            if url.is_empty() || password.is_empty() {
+                return serde_json::json!({
+                    "type": "error",
+                    "error": "URL and password are required to save a login"
+                });
+            }
+
+            let mut guard = state.session.lock().unwrap_or_else(|p| p.into_inner());
+            let session = match guard.as_mut() {
+                Some(s) if !s.is_expired() => {
+                    s.touch();
+                    s
+                }
+                _ => return serde_json::json!({ "type": "locked" }),
+            };
+
+            let now = chrono::Utc::now().timestamp();
+            let mut updated_existing = false;
+            let mut saved_id = String::new();
+
+            for item in &mut session.document.items {
+                if item.trashed_at.is_some() {
+                    continue;
+                }
+                if let ItemData::Login(login) = &mut item.data {
+                    let domain_matches = login.uris.iter().any(|u| {
+                        matches!(
+                            match_login_domain(url, &u.uri, u.match_type),
+                            MatchOutcome::Matched
+                        )
+                    });
+                    if domain_matches && login.username.eq_ignore_ascii_case(username) {
+                        login.password = SecretString::new(password.to_string());
+                        item.updated_at = now;
+                        session.document.updated_at = now;
+                        saved_id = item.id.to_string();
+                        updated_existing = true;
+                        break;
+                    }
+                }
+            }
+
+            if !updated_existing {
+                let derived_title = if !title_input.is_empty() {
+                    title_input.to_string()
+                } else {
+                    vault_core::parse_url_domain(url)
+                        .map(|p| p.host)
+                        .unwrap_or_else(|| url.to_string())
+                };
+                let login = LoginData {
+                    uris: vec![LoginUri {
+                        uri: url.to_string(),
+                        match_type: MatchType::BaseDomain,
+                    }],
+                    username: username.to_string(),
+                    password: SecretString::new(password.to_string()),
+                    ..Default::default()
+                };
+                let item = VaultItem::new(&derived_title, ItemData::Login(login));
+                saved_id = item.id.to_string();
+                session.document.add_item(item);
+            }
+
+            if let Err(e) = crate::commands::save_session_document(session) {
+                return serde_json::json!({
+                    "type": "error",
+                    "error": format!("Failed to persist vault: {e}")
+                });
+            }
+
+            let _ = app_handle.emit("arca://vault-updated", ());
+
+            serde_json::json!({
+                "type": "login_saved",
+                "id": saved_id,
+                "updated": updated_existing
+            })
         }
         "lock" => {
             state.lock();

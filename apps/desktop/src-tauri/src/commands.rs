@@ -251,7 +251,7 @@ pub fn item_to_summary(item: &VaultItem) -> ItemSummary {
 }
 
 // Saves the document atomically back into the container
-fn save_session_document(session: &mut UnlockedSession) -> Result<(), String> {
+pub(crate) fn save_session_document(session: &mut UnlockedSession) -> Result<(), String> {
     let new_plaintext = session
         .document
         .to_cbor()

@@ -77,6 +77,12 @@ export const App: React.FC = () => {
       clearSensitiveState();
     });
 
+    // Listen for live vault updates (e.g. credential saved/updated from browser extension)
+    const unlistenUpdatedPromise = listen('arca://vault-updated', () => {
+      refreshItems();
+      refreshAudit();
+    });
+
     // Listen for browser pairing requests
     const unlistenPairingPromise = listen<{
       client_id: string;
@@ -107,6 +113,7 @@ export const App: React.FC = () => {
 
     return () => {
       unlistenLockedPromise.then((unlisten) => unlisten());
+      unlistenUpdatedPromise.then((unlisten) => unlisten());
       unlistenPairingPromise.then((unlisten) => unlisten());
       window.removeEventListener('focus', verifyLockState);
       document.removeEventListener('visibilitychange', verifyLockState);

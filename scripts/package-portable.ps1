@@ -16,7 +16,7 @@ npm --prefix apps/browser-ext run build
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "==> Building ARCA Release Binaries..." -ForegroundColor Cyan
-cargo build --release -p vault-cli -p vault-nmh
+cargo build --release -p vault-nmh
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 cargo build --release -p arca-desktop --features custom-protocol
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -28,11 +28,8 @@ if (Test-Path $DistDir) {
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 
 Write-Host "==> Staging Portable Distribution..." -ForegroundColor Cyan
-Copy-Item "target\release\arca.exe" -Destination "$DistDir\arca.exe"
+Copy-Item "target\release\arca-desktop.exe" -Destination "$DistDir\arca-desktop.exe"
 Copy-Item "target\release\arca-nmh.exe" -Destination "$DistDir\arca-nmh.exe"
-if (Test-Path "target\release\arca-desktop.exe") {
-    Copy-Item "target\release\arca-desktop.exe" -Destination "$DistDir\arca-desktop.exe"
-}
 
 Copy-Item -Recurse "apps\browser-ext\dist" -Destination "$DistDir\browser-extension"
 Copy-Item "README.md" -Destination "$DistDir\README.txt"

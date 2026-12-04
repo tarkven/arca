@@ -1,7 +1,8 @@
 {
   "manifest_version": 3,
   "name": "ARCA Password Manager",
-  "version": "1.0.1",
+  "version": "1.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAh2fEHrHNYGMXlOfAyymZSb8RRMHHEzrzsYQCdudUxjxHLHVsc2ZhD0p4zaQpECRCBpI7fmugPgXjkxOUs+ErdU9vu7XjoMffrLyjIVGD6MrjAM1J7F2PEzFoJTAzk9vGrVDkv920yPuSZhMt89LJO1Ypu6IErBD2XxPyb2BGEg5zq3qa08neKq8rVqQowP9K5SORMHa6UasuRx7JDJFr3mMTNNwR59rklyu9n5f22oQN0CiB5b08QUpc0iUUnBiFJMus3aVVQbdCAnFM8KI6eYdnqpt25cumnW5i+Td5Tzjf9xjRavHntPqQWxm1VuzLhQ9pasGTMKOJdtyGi8VR7QIDAQAB",
   "description": "100% Free, Zero-Cloud, Portable Password and Universal Secrets Manager",
   "permissions": [
     "nativeMessaging",

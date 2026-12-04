@@ -8,8 +8,10 @@ import {
   Key,
   Lock,
   RefreshCw,
+  Search,
   Shield,
   Sliders,
+  User,
 } from 'lucide-react';
 import type { ExtensionStatus, LoginCredential, TotpResult } from '../types';
 
@@ -17,6 +19,7 @@ export const Popup: React.FC = () => {
   const [status, setStatus] = useState<ExtensionStatus>('locked');
   const [currentDomain, setCurrentDomain] = useState<string>('');
   const [logins, setLogins] = useState<LoginCredential[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
 
   // Pairing state
@@ -94,6 +97,23 @@ export const Popup: React.FC = () => {
     });
   };
 
+  const handleSearchChange = (q: string) => {
+    setSearchQuery(q);
+    if (!q.trim()) {
+      fetchLogins();
+      return;
+    }
+    chrome.runtime.sendMessage({ action: 'search_logins', query: q.trim() }, (res) => {
+      if (res?.logins) {
+        setLogins(res.logins);
+      }
+    });
+  };
+
+  const handleFocusDesktop = () => {
+    chrome.runtime.sendMessage({ action: 'focus_desktop' });
+  };
+
   const handleStartPairing = () => {
     setIsPairingWaiting(true);
     setPairingError(null);
@@ -117,6 +137,12 @@ export const Popup: React.FC = () => {
   const handleCopyPassword = (cred: LoginCredential) => {
     navigator.clipboard.writeText(cred.password);
     setCopiedId(cred.id);
+    setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  const handleCopyUsername = (cred: LoginCredential) => {
+    navigator.clipboard.writeText(cred.username);
+    setCopiedId(`user-${cred.id}`);
     setTimeout(() => setCopiedId(null), 2000);
   };
 
@@ -272,6 +298,21 @@ export const Popup: React.FC = () => {
               Unlock your vault inside the ARCA desktop application to autofill on this page.
             </div>
           </div>
+          <button
+            type="button"
+            onClick={handleFocusDesktop}
+            style={{
+              padding: '8px 16px',
+              borderRadius: 'var(--radius-sm)',
+              background: 'var(--text-primary)',
+              color: 'var(--bg-canvas)',
+              fontSize: '12px',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            Open / Unlock ARCA Desktop
+          </button>
         </div>
       ) : activeTab === 'generator' ? (
         /* Generator View */
@@ -363,8 +404,36 @@ export const Popup: React.FC = () => {
           </div>
         </div>
       ) : (
-        /* Matching Logins List */
+        /* Matching & Searchable Logins List */
         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '6px 10px',
+              borderRadius: 'var(--radius-sm)',
+              border: '1px solid var(--border-subtle)',
+              background: 'var(--bg-list)',
+            }}
+          >
+            <Search size={13} style={{ color: 'var(--text-muted)' }} />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => handleSearchChange(e.target.value)}
+              placeholder="Search all vault logins..."
+              style={{
+                flex: 1,
+                border: 'none',
+                background: 'transparent',
+                fontSize: '12px',
+                outline: 'none',
+                color: 'var(--text-primary)',
+              }}
+            />
+          </div>
+
           {logins.length === 0 ? (
             <div
               style={{
@@ -375,7 +444,9 @@ export const Popup: React.FC = () => {
                 lineHeight: 1.5,
               }}
             >
-              No matching credentials stored in ARCA for this domain.
+              {searchQuery.trim()
+                ? 'No logins match your search.'
+                : 'No matching credentials stored in ARCA for this domain.'}
             </div>
           ) : (
             logins.map((cred) => (
@@ -424,6 +495,20 @@ export const Popup: React.FC = () => {
                   </div>
 
                   <div style={{ display: 'flex', gap: '6px' }}>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyUsername(cred)}
+                      title="Copy Username"
+                      style={{
+                        padding: '6px',
+                        borderRadius: 'var(--radius-sm)',
+                        border: '1px solid var(--border-subtle)',
+                        background: 'transparent',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      {copiedId === `user-${cred.id}` ? <Check size={13} /> : <User size={13} />}
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleCopyPassword(cred)}

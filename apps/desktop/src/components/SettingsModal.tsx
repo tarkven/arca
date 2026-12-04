@@ -92,6 +92,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // Guided Browser Integration state
   const [browserInfo, setBrowserInfo] = useState<BrowserIntegrationInfo | null>(null);
   const [selectedBrowser, setSelectedBrowser] = useState<'chrome' | 'edge' | 'brave' | 'firefox'>('chrome');
+  const [showCustomExtId, setShowCustomExtId] = useState(false);
   const [extensionIdInput, setExtensionIdInput] = useState('');
   const [extPathCopied, setExtPathCopied] = useState(false);
 
@@ -1500,39 +1501,59 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr', gap: '8px' }}>
-                  <select
-                    value={selectedBrowser}
-                    onChange={(e) =>
-                      setSelectedBrowser(e.target.value as 'chrome' | 'edge' | 'brave' | 'firefox')
-                    }
-                    style={{
-                      padding: '8px',
-                      borderRadius: 'var(--radius-sm)',
-                      border: '1px solid var(--border-subtle)',
-                      background: 'var(--bg-canvas)',
-                      fontSize: '12px',
-                    }}
-                  >
-                    <option value="chrome">Chrome</option>
-                    <option value="edge">Edge</option>
-                    <option value="brave">Brave</option>
-                    <option value="firefox">Firefox</option>
-                  </select>
-                  <input
-                    type="text"
-                    value={extensionIdInput}
-                    onChange={(e) => setExtensionIdInput(e.target.value)}
-                    placeholder="Extension ID (optional; leave blank for dev wildcard)"
-                    style={{
-                      padding: '8px',
-                      borderRadius: 'var(--radius-sm)',
-                      border: '1px solid var(--border-subtle)',
-                      background: 'var(--bg-canvas)',
-                      fontSize: '11px',
-                      fontFamily: 'var(--font-mono)',
-                    }}
-                  />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    <select
+                      value={selectedBrowser}
+                      onChange={(e) =>
+                        setSelectedBrowser(e.target.value as 'chrome' | 'edge' | 'brave' | 'firefox')
+                      }
+                      style={{
+                        width: '140px',
+                        padding: '8px',
+                        borderRadius: 'var(--radius-sm)',
+                        border: '1px solid var(--border-subtle)',
+                        background: 'var(--bg-canvas)',
+                        fontSize: '12px',
+                      }}
+                    >
+                      <option value="chrome">Chrome</option>
+                      <option value="edge">Edge</option>
+                      <option value="brave">Brave</option>
+                      <option value="firefox">Firefox</option>
+                    </select>
+                    <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                      Uses ARCA&apos;s deterministic Extension ID automatically (zero copy-paste).
+                    </span>
+                  </div>
+
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setShowCustomExtId(!showCustomExtId)}
+                      style={{ fontSize: '11px', color: 'var(--text-muted)', textDecoration: 'underline' }}
+                    >
+                      {showCustomExtId ? '− Hide Custom Extension ID' : '+ Custom Extension ID (Power Users)'}
+                    </button>
+                    {showCustomExtId && (
+                      <input
+                        type="text"
+                        value={extensionIdInput}
+                        onChange={(e) => setExtensionIdInput(e.target.value)}
+                        placeholder="Optional 32-char Chromium ID or Firefox add-on ID"
+                        style={{
+                          marginTop: '6px',
+                          width: '100%',
+                          padding: '8px',
+                          borderRadius: 'var(--radius-sm)',
+                          border: '1px solid var(--border-subtle)',
+                          background: 'var(--bg-canvas)',
+                          fontSize: '11px',
+                          fontFamily: 'var(--font-mono)',
+                        }}
+                      />
+                    )}
+                  </div>
                 </div>
 
                 <div style={{ display: 'flex', gap: '8px' }}>

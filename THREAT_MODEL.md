@@ -68,7 +68,7 @@ ARCA (`.vlt`) is engineered to provide military-grade confidentiality, integrity
   3. **Redacted Debug Implementations:** Secret structures explicitly forbid deriving `fmt::Debug` and `fmt::Display`. Custom formatters print `[REDACTED]`, preventing secrets from appearing in panic logs, stack traces, or console output.
   4. **Configurable Auto-Lock & OS Session-Lock Hooks:** Memory keys are purged on user idle (default 5 minutes), Windows OS session lock (`WTSRegisterSessionNotification` / `WM_WTSSESSION_CHANGE` for `Win+L`), and power suspend (`PBT_APMSUSPEND`).
   5. **Anti-Screen-Capture Protection:** Main and Quick-Search desktop windows enforce `window.set_content_protected(true)` (`WDA_EXCLUDEFROMCAPTURE` on Windows / `NSWindowSharingNone` on macOS) by default.
-  6. **Purity & Fuzzing Boundaries:** Both `vault-crypto` and `vault-core` enforce `#![forbid(unsafe_code)]`, all platform FFI is isolated behind `// SAFETY:` comments, and 11 `proptest` fuzz targets continuously exercise header, slot, payload, CBOR, TOTP, importer, PSL, Shamir, and SSH agent parsers.
+  6. **Purity & Fuzzing Boundaries:** Both `vault-crypto` and `vault-core` enforce `#![forbid(unsafe_code)]`, all platform FFI is isolated behind `// SAFETY:` comments, and `proptest` fuzz targets continuously exercise header, slot, payload, CBOR, TOTP, importer, PSL, and Shamir parsers.
   7. **Zero-HTTP Browser Bridge:** Browser communication uses local Native Messaging (`arca-nmh`) over user-scoped Named Pipes / Unix Domain Sockets with X25519 + SAS pairing and XChaCha20-Poly1305 framing.
 
 ### 3.6 Clipboard Hijacking & Snooping

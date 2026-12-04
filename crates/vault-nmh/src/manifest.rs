@@ -9,9 +9,9 @@ pub const HOST_NAME: &str = "com.arca.vault";
 /// Default Firefox extension ID for ARCA.
 pub const DEFAULT_FIREFOX_EXT_ID: &str = "arca@arca-vault.local";
 
-/// Default Chromium extension ID for local development / unpacked testing.
-/// Matches the extension public key or standard dev ID.
-pub const DEFAULT_CHROMIUM_EXT_ID: &str = "*";
+/// Default Chromium extension ID derived deterministically from `apps/browser-ext/manifest.json` `"key"`.
+/// Matches Chrome, Edge, and Brave unpacked or packed installs identically.
+pub const DEFAULT_CHROMIUM_EXT_ID: &str = "dpkkjkcmhbpkndeknebilmalkboeicjh";
 
 /// Generates the Native Messaging JSON manifest contents.
 #[must_use]

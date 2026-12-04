@@ -5,6 +5,23 @@ All notable changes to **ARCA** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-11-30
+
+### Changed
+- Streamlined ARCA to a focused **Desktop App (`arca-desktop`) + Browser Extension (`apps/browser-ext`)** architecture, removing `vault-cli` and the OpenSSH Agent daemon/UI.
+- Added `"key"` to `apps/browser-ext/manifest.json` for a deterministic Chromium Extension ID (`dpkkjkcmhbpkndeknebilmalkboeicjh`) matching `DEFAULT_CHROMIUM_EXT_ID` in `vault-nmh`, enabling 1-click Chrome/Edge/Brave Native Host registration without manual ID copy-paste.
+- Configured NSIS `currentUser` installer bundling in `tauri.conf.json` and added 1-click Windows Start Menu & Desktop shortcut management in Onboarding and Settings.
+
+### Added
+- **Desktop Recovery & Diagnostics:** Inline **Recover with Shards** flow on the Lock Screen, 1-click **Empty Trash** (with `.vlt` compaction), and **Vault Diagnostics & Integrity** verification in Settings → Security.
+- **Bidirectional Browser Sync & UX:** Browser-initiated credential saves/updates persist atomically to `.vlt` and emit `arca://vault-updated` to refresh Desktop live; added `search_logins`, `save_login`, `focus_desktop` ("Open / Unlock ARCA Desktop"), Copy Username, and an on-submit Save/Update Credential prompt.
+
+### Fixed
+- **Shamir Sheet Direct Print:** Renders `render_recovery_sheet_html` into a hidden `<iframe sandbox="allow-same-origin allow-modals">` (`srcdoc`, `onload`, `afterprint` cleanup) so zero-disk-write printing matches `.html` export.
+- **Lock Screen Default Mode:** Waits for settings load, defaults to Unlock Existing whenever `last_vault_path` is set, and auto-focuses the passphrase input.
+- **Windows Hello Biometric:** Uses `IUserConsentVerifierInterop::RequestVerificationForWindowAsync` bound to the Tauri window `HWND` inside `spawn_blocking` with `CoInitializeEx` + `CheckAvailabilityAsync` diagnostics and persisted enrollment state.
+- **Auto-Lock Sync:** Added a 5-second background idle-watchdog broadcasting `arca://vault-locked` to `main` and `quick-search`, plus `focus`/`visibilitychange` re-verification and modal state clearing in `App.tsx`.
+
 ## [1.0.1] - 2026-11-29
 
 ### Fixed
